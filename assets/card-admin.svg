@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 300" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14b8a6"/><stop offset=".5" stop-color="#0a8f9a"/><stop offset="1" stop-color="#05668d"/></linearGradient>
+    <radialGradient id="gl" cx="0.68" cy="0.2" r=".7"><stop offset="0" stop-color="#ffffff" stop-opacity=".32"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.4" fill="#ffffff" fill-opacity=".13"/></pattern>
+    <linearGradient id="soft" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".30"/><stop offset="1" stop-color="#ffffff" stop-opacity=".08"/></linearGradient>
+  </defs>
+  <rect width="700" height="300" fill="url(#bg)"/>
+  <rect width="700" height="300" fill="url(#dots)"/>
+  <rect width="700" height="300" fill="url(#gl)"/>
+  <circle cx="660" cy="-30" r="150" fill="#ffffff" fill-opacity=".06"/>
+  <circle cx="90" cy="340" r="130" fill="#ffffff" fill-opacity=".05"/>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+
+    <path d="M470 35 L545 62 V130 C545 190 512 235 470 252 C428 235 395 190 395 130 V62 Z" fill="url(#soft)" stroke="#ffffff" stroke-width="5"/>
+    <path d="M470 58 L525 78 V130 C525 176 500 212 470 226 C440 212 415 176 415 130 V78 Z" stroke-width="2.5" stroke-opacity=".5"/>
+    <g stroke-width="5" stroke-opacity=".95"><circle cx="470" cy="118" r="22"/><path d="M432 185 c8 -22 22 -32 38 -32 s30 10 38 32"/></g>
+    <g stroke-width="3.5" stroke-opacity=".9" transform="translate(615 100)"><path d="M21.6 -4.4 L29.7 -3.9 L29.7 3.9 L21.6 4.4 L18.3 12.2 L23.8 18.3 L18.3 23.8 L12.2 18.3 L4.4 21.6 L3.9 29.7 L-3.9 29.7 L-4.4 21.6 L-12.2 18.3 L-18.3 23.8 L-23.8 18.3 L-18.3 12.2 L-21.6 4.4 L-29.7 3.9 L-29.7 -3.9 L-21.6 -4.4 L-18.3 -12.2 L-23.8 -18.3 L-18.3 -23.8 L-12.2 -18.3 L-4.4 -21.6 L-3.9 -29.7 L3.9 -29.7 L4.4 -21.6 L12.2 -18.3 L18.3 -23.8 L23.8 -18.3 L18.3 -12.2 Z" fill="#ffffff" fill-opacity=".12"/><circle r="9"/></g>
+    <g stroke-width="3.5" stroke-opacity=".8">
+      <rect x="270" y="150" width="56" height="44" rx="9" fill="#ffffff" fill-opacity=".12"/><path d="M282 150 v-14 a16 16 0 0 1 32 0 v14"/><circle cx="298" cy="170" r="4"/><path d="M298 174 v8"/>
+    </g>
+    <g stroke-width="2.5" stroke-opacity=".55" stroke-dasharray="3 9"><path d="M330 170 C360 170 370 150 395 140 M545 110 C565 105 580 100 595 98"/></g>
+    <g fill="#ffffff" stroke="none" fill-opacity=".8"><path d="M610 200 l4 10 10 4 -10 4 -4 10 -4 -10 -10 -4 10 -4 z"/><path d="M340 70 l3 8 8 3 -8 3 -3 8 -3 -8 -8 -3 8 -3 z" fill-opacity=".5"/></g>
+  </g>
+</svg>

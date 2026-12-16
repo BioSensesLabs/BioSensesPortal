@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 300" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14b8a6"/><stop offset=".5" stop-color="#0a8f9a"/><stop offset="1" stop-color="#05668d"/></linearGradient>
+    <radialGradient id="gl" cx="0.85" cy="0.1" r=".7"><stop offset="0" stop-color="#ffffff" stop-opacity=".32"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.4" fill="#ffffff" fill-opacity=".13"/></pattern>
+    <linearGradient id="soft" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".30"/><stop offset="1" stop-color="#ffffff" stop-opacity=".08"/></linearGradient>
+  </defs>
+  <rect width="700" height="300" fill="url(#bg)"/>
+  <rect width="700" height="300" fill="url(#dots)"/>
+  <rect width="700" height="300" fill="url(#gl)"/>
+  <circle cx="660" cy="-30" r="150" fill="#ffffff" fill-opacity=".06"/>
+  <circle cx="90" cy="340" r="130" fill="#ffffff" fill-opacity=".05"/>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+
+    <g stroke-width="2.5" stroke-opacity=".55">
+      <path d="M240 90 L275 70 L310 90 L310 130 L275 150 L240 130 Z"/><path d="M310 90 L345 70 M310 130 L345 150"/>
+    </g>
+    <g fill="#ffffff" stroke="none" fill-opacity=".75">
+      <circle cx="240" cy="90" r="6"/><circle cx="275" cy="70" r="6"/><circle cx="310" cy="90" r="6"/><circle cx="310" cy="130" r="6"/>
+      <circle cx="275" cy="150" r="6"/><circle cx="240" cy="130" r="6"/><circle cx="345" cy="70" r="7"/><circle cx="345" cy="150" r="7"/>
+    </g>
+    <g stroke-width="3.5" stroke-opacity=".7">
+      <path d="M400 30 C450 70 450 110 400 150 S350 230 400 270"/><path d="M450 30 C400 70 400 110 450 150 S500 230 450 270"/>
+    </g>
+    <g stroke-width="2.5" stroke-opacity=".45"><path d="M410 55 h30 M405 95 h40 M410 135 h30 M410 170 h30 M405 210 h40 M410 245 h30"/></g>
+    <g stroke-width="5" stroke-opacity=".95">
+      <path d="M555 55 h60 M565 55 v70 l-45 95 a18 18 0 0 0 16 26 h98 a18 18 0 0 0 16 -26 l-45 -95 v-70"/>
+    </g>
+    <path d="M538 185 H632 L647 218 A15 15 0 0 1 633 241 H537 A15 15 0 0 1 523 218 Z" fill="url(#soft)" stroke="none"/>
+    <g fill="#ffffff" stroke="none" fill-opacity=".8"><circle cx="575" cy="210" r="7"/><circle cx="600" cy="198" r="5"/><circle cx="620" cy="215" r="6"/><circle cx="600" cy="160" r="4" fill-opacity=".5"/></g>
+  </g>
+</svg>

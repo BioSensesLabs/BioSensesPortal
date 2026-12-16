@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 300" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14b8a6"/><stop offset=".5" stop-color="#0a8f9a"/><stop offset="1" stop-color="#05668d"/></linearGradient>
+    <radialGradient id="gl" cx="0.65" cy="0.25" r=".7"><stop offset="0" stop-color="#ffffff" stop-opacity=".32"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.4" fill="#ffffff" fill-opacity=".13"/></pattern>
+    <linearGradient id="soft" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".30"/><stop offset="1" stop-color="#ffffff" stop-opacity=".08"/></linearGradient>
+  </defs>
+  <rect width="700" height="300" fill="url(#bg)"/>
+  <rect width="700" height="300" fill="url(#dots)"/>
+  <rect width="700" height="300" fill="url(#gl)"/>
+  <circle cx="660" cy="-30" r="150" fill="#ffffff" fill-opacity=".06"/>
+  <circle cx="90" cy="340" r="130" fill="#ffffff" fill-opacity=".05"/>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+
+    <g stroke-width="5" stroke-opacity=".9">
+      <path d="M415 165 L385 265 L425 245 L450 280 L470 185" fill="#ffffff" fill-opacity=".1"/>
+      <path d="M505 165 L535 265 L495 245 L470 280 L450 185" fill="#ffffff" fill-opacity=".1"/>
+    </g>
+    <circle cx="460" cy="120" r="78" fill="url(#soft)" stroke="#ffffff" stroke-width="5"/>
+    <circle cx="460" cy="120" r="58" stroke-width="2.5" stroke-opacity=".6"/>
+    <path d="M460 82 l11.5 23.5 26 3.8 -18.8 18.3 4.4 25.8 -23.1 -12.2 -23.1 12.2 4.4 -25.8 -18.8 -18.3 26 -3.8 z" fill="#ffffff" fill-opacity=".9" stroke="none"/>
+    <g stroke-width="3.5" stroke-opacity=".75">
+      <ellipse cx="610" cy="225" rx="38" ry="12"/><path d="M572 225 v18 a38 12 0 0 0 76 0 v-18"/>
+      <ellipse cx="615" cy="190" rx="38" ry="12" fill="#ffffff" fill-opacity=".1"/><path d="M577 190 v18 M653 190 v18"/>
+    </g>
+    <g fill="#ffffff" stroke="none" fill-opacity=".85">
+      <path d="M300 70 l5 13 13 5 -13 5 -5 13 -5 -13 -13 -5 13 -5 z"/>
+      <path d="M600 60 l4 10 10 4 -10 4 -4 10 -4 -10 -10 -4 10 -4 z" fill-opacity=".6"/>
+      <path d="M330 200 l3 8 8 3 -8 3 -3 8 -3 -8 -8 -3 8 -3 z" fill-opacity=".5"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 300" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14b8a6"/><stop offset=".5" stop-color="#0a8f9a"/><stop offset="1" stop-color="#05668d"/></linearGradient>
+    <radialGradient id="gl" cx="0.75" cy="0.2" r=".7"><stop offset="0" stop-color="#ffffff" stop-opacity=".32"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.4" fill="#ffffff" fill-opacity=".13"/></pattern>
+    <linearGradient id="soft" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".30"/><stop offset="1" stop-color="#ffffff" stop-opacity=".08"/></linearGradient>
+  </defs>
+  <rect width="700" height="300" fill="url(#bg)"/>
+  <rect width="700" height="300" fill="url(#dots)"/>
+  <rect width="700" height="300" fill="url(#gl)"/>
+  <circle cx="660" cy="-30" r="150" fill="#ffffff" fill-opacity=".06"/>
+  <circle cx="90" cy="340" r="130" fill="#ffffff" fill-opacity=".05"/>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+
+    <g stroke-width="5" stroke-opacity=".95">
+      <rect x="420" y="40" width="110" height="215" rx="20" fill="url(#soft)"/>
+      <path d="M458 58 h34"/><circle cx="475" cy="232" r="7"/>
+    </g>
+    <g stroke-width="3.5" stroke-opacity=".9">
+      <path d="M300 85 h95 a14 14 0 0 1 14 14 v42 a14 14 0 0 1 -14 14 h-58 l-24 20 v-20 h-13 a14 14 0 0 1 -14 -14 v-42 a14 14 0 0 1 14 -14 z" fill="#ffffff" fill-opacity=".15"/>
+      <path d="M552 140 h80 a14 14 0 0 1 14 14 v36 a14 14 0 0 1 -14 14 h-12 v18 l-22 -18 h-46 a14 14 0 0 1 -14 -14 v-36 a14 14 0 0 1 14 -14 z" fill="#ffffff" fill-opacity=".12"/>
+    </g>
+    <g fill="#ffffff" stroke="none" fill-opacity=".9"><circle cx="325" cy="120" r="6"/><circle cx="348" cy="120" r="6"/><circle cx="371" cy="120" r="6"/></g>
+    <g stroke-width="2.5" stroke-opacity=".8"><path d="M570 165 h55 M570 180 h38"/></g>
+    <g stroke-width="3.5" stroke-opacity=".8"><path d="M560 55 l80 -25 -25 80 -18 -32 z M597 78 l43 -48" fill="#ffffff" fill-opacity=".12"/></g>
+    <g stroke-width="2.5" stroke-opacity=".5" stroke-dasharray="4 10"><path d="M545 75 c-30 10 -50 30 -60 40"/></g>
+  </g>
+</svg>
