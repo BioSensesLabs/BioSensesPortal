@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 300" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#12b3a1"/><stop offset=".5" stop-color="#0a8f9a"/><stop offset="1" stop-color="#05668d"/></linearGradient>
+    <radialGradient id="glow" cx=".78" cy=".2" r=".6"><stop offset="0" stop-color="#fff" stop-opacity=".28"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect width="600" height="300" fill="url(#g)"/>
+  <rect width="600" height="300" fill="url(#glow)"/>
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <!-- molecule network -->
+    <g stroke-opacity=".35" stroke-width="2.5">
+      <path d="M60 70 L110 45 L160 70 L160 125 L110 150 L60 125 Z"/>
+      <path d="M160 70 L210 45 L260 70 L260 125 L210 150 L160 125"/>
+      <path d="M110 150 L110 200 M260 125 L300 150"/>
+    </g>
+    <g fill="#fff" fill-opacity=".5" stroke="none">
+      <circle cx="60" cy="70" r="6"/><circle cx="110" cy="45" r="6"/><circle cx="160" cy="70" r="6"/><circle cx="160" cy="125" r="6"/>
+      <circle cx="110" cy="150" r="6"/><circle cx="60" cy="125" r="6"/><circle cx="210" cy="45" r="6"/><circle cx="260" cy="70" r="6"/>
+      <circle cx="260" cy="125" r="6"/><circle cx="210" cy="150" r="6"/><circle cx="110" cy="200" r="8"/><circle cx="300" cy="150" r="8"/>
+    </g>
+    <!-- DNA helix -->
+    <g stroke-opacity=".45" stroke-width="3">
+      <path d="M360 20 C420 60 420 100 360 140 S300 220 360 260 S420 340 360 380"/>
+      <path d="M420 20 C360 60 360 100 420 140 S480 220 420 260 S360 340 420 380"/>
+    </g>
+    <g stroke-opacity=".3" stroke-width="2.5">
+      <path d="M372 45 H408 M378 75 H402 M372 115 H408 M372 165 H408 M378 195 H402 M372 235 H408 M372 285 H408"/>
+    </g>
+    <!-- flask -->
+    <g stroke-opacity=".7" stroke-width="4">
+      <path d="M505 70 H545 M512 70 V130 L478 205 A16 16 0 0 0 492 228 H558 A16 16 0 0 0 572 205 L538 130 V70"/>
+      <path d="M492 185 H558" stroke-opacity=".5"/>
+    </g>
+    <g fill="#fff" stroke="none" fill-opacity=".55"><circle cx="512" cy="205" r="6"/><circle cx="532" cy="196" r="4"/><circle cx="544" cy="210" r="5"/></g>
+  </g>
+</svg>
