@@ -262,3 +262,12 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 .rnd-hero { display: flex; gap: 24px; align-items: center; flex-wrap: wrap; }
 .rnd-hero .rnd-logo { width: 96px; height: 96px; border-radius: 22px; background: var(--surface-2); border: 1px solid var(--border); display: grid; place-items: center; }
 .rnd-hero .rnd-logo img { width: 70px; height: 70px; object-fit: contain; }
+
+/* Line icons */
+.ico .f { fill: currentColor; fill-opacity: .16; stroke: none; }
+.nav-ico { color: var(--primary); }
+.nav a.active .nav-ico { color: #fff; }
+.nav a.active .ico .f { fill-opacity: .3; }
+.app-card .app-ico { color: var(--primary); }
+.app-card .app-ico .ico { width: 26px; height: 26px; }
+.page-icon { color: var(--primary); }

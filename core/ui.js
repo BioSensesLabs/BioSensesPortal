@@ -1,3 +1,4 @@
+import { icon as svgIcon, EMOJI_ICON } from './icons.js';
 // Shared UI pieces: toasts, confirm boxes, modals, schema-driven forms, badges, tabs.
 import { esc } from './util.js';
 
@@ -200,6 +201,7 @@ export function tabBar(tabs, active) {
 }
 
 export function pageHeader({ title, subtitle = '', actions = '', icon = '' }) {
+    if (EMOJI_ICON[icon]) icon = svgIcon(EMOJI_ICON[icon], 24);
     return `<div class="page-head">
         <div class="page-title">${icon ? `<span class="page-icon">${icon}</span>` : ''}<div><h1>${esc(title)}</h1>${subtitle ? `<p>${esc(subtitle)}</p>` : ''}</div></div>
         <div class="page-actions">${actions}</div>

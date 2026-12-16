@@ -5,21 +5,22 @@ import {
     can, roleName, MIN_PASSWORD, isInternalEmail
 } from './session.js';
 import { esc } from './util.js';
+import { icon } from './icons.js';
 import { toast, formModal } from './ui.js';
 
 // Every app the portal can open. "module" is the permission key used by roles.
 export const APPS = [
-    { route: 'referral', module: 'referral', title: 'Referral Manager', icon: '🧪', image: 'assets/referral.webp',
+    { route: 'referral', module: 'referral', title: 'Referral Manager', icon: icon('referral'), image: 'assets/card-referral.svg',
       description: 'Referral In and Referral Out test price lists per lab, with a price calculator and Excel/Word/PDF exports.', load: () => import('../apps/referral/index.js') },
-    { route: 'loyalty', module: 'loyalty', title: 'Loyalty (Athar)', icon: '⭐', image: 'assets/loyalty.jpg',
+    { route: 'loyalty', module: 'loyalty', title: 'Loyalty (Athar)', icon: icon('loyalty'), image: 'assets/card-loyalty.svg',
       description: 'B2C and B2B loyalty profiles, points earned and redeemed with automatic expiry, birthdays and anniversaries.', load: () => import('../apps/loyalty/index.js') },
-    { route: 'inventory', module: 'labInventory', title: 'Lab Inventory', icon: '📦', image: 'assets/inventory.jpg',
+    { route: 'inventory', module: 'labInventory', title: 'Lab Inventory', icon: icon('inventory'), image: 'assets/card-inventory.svg',
       description: 'Suppliers, disposables price comparison, kits stock with low-stock alerts, orders, invoices and payments.', load: () => import('../apps/inventory/index.js') },
-    { route: 'communication', module: 'communication', title: 'Communication', icon: '💬', image: 'assets/communication.jpg',
+    { route: 'communication', module: 'communication', title: 'Communication', icon: icon('communication'), image: 'assets/card-communication.svg',
       description: 'WhatsApp templates in English and Arabic, audiences from Loyalty, a send queue that survives refreshes, and a full message log.', load: () => import('../apps/communication/index.js') },
-    { route: 'rnd', module: 'rnd', title: 'R&D Portal', icon: '🔬', logo: 'assets/logo-symbol.png', image: 'assets/rnd.svg', external: 'https://hub.biosenseslabs.com/',
+    { route: 'rnd', module: 'rnd', title: 'R&D Portal', icon: icon('rnd'), logo: 'assets/logo-symbol.png', image: 'assets/card-rnd.svg', external: 'https://hub.biosenseslabs.com/',
       description: 'Studies and research operations: patients, recruitment, scheduling, SOP execution, templates, financials and reports. Opens in a new tab with its own sign-in.', load: () => import('../apps/rnd/index.js') },
-    { route: 'admin', module: 'admin', title: 'Administration', icon: '🛡️', image: '',
+    { route: 'admin', module: 'admin', title: 'Administration', icon: icon('admin'), image: 'assets/card-admin.svg',
       description: 'User accounts, roles and permissions, audit trail and data migration from the old apps.', load: () => import('../apps/admin/index.js') }
 ];
 
@@ -122,9 +123,9 @@ function renderShell() {
                 <a class="brand" href="#/home"><img src="assets/logo.jpg" alt=""><div><b>BioSenses</b><span>Portal</span></div></a>
                 <nav class="nav" id="nav">
                     <div class="nav-label">Menu</div>
-                    ${navItem('home', '🏠', 'Home')}
+                    ${navItem('home', icon('home'), 'Home')}
                     ${visibleApps().filter(a => a.route !== 'admin').map(a => navItem(a.route, a.icon, a.title)).join('')}
-                    ${visibleApps().some(a => a.route === 'admin') ? `<div class="nav-label">Settings</div>${navItem('admin', '🛡️', 'Administration')}` : ''}
+                    ${visibleApps().some(a => a.route === 'admin') ? `<div class="nav-label">Settings</div>${navItem('admin', icon('admin'), 'Administration')}` : ''}
                 </nav>
                 <div class="side-user">
                     <div class="avatar">${esc((u.username || '?')[0].toUpperCase())}</div>
