@@ -21,6 +21,8 @@ const PARTS = [
     { key: 'loyalty', path: 'apps/loyalty', label: 'Loyalty', group: 'apps' },
     { key: 'inventory', path: 'apps/inventory', label: 'Lab Inventory', group: 'apps' },
     { key: 'communication', path: 'apps/communication', label: 'Communication', group: 'apps' },
+    { key: 'hr', path: 'apps/hr', label: 'Leaves & Overtime', group: 'apps' },
+    { key: 'review', path: 'apps/review', label: 'Performance Review', group: 'apps' },
     { key: 'audit', path: 'apps/audit', label: 'Audit trail', group: 'audit' },
     { key: 'migrations', path: 'apps/_migrations', label: 'Migration records', group: 'apps' },
     { key: 'roles', path: 'roles', label: 'Roles & permissions', group: 'accounts' },
