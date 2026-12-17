@@ -1,8 +1,8 @@
 // Portal shell: first-time setup, sign-in, top bar and routing between apps.
-import { auth, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from './firebase.js';
+import { auth, EmailAuthProvider, reauthenticateWithCredential, updatePassword, r, onValue } from './firebase.js';
 import {
     session, onSessionChange, login, logout, resetPassword, isInitialized, runFirstTimeSetup,
-    can, roleName, MIN_PASSWORD, isInternalEmail
+    can, roleName, MIN_PASSWORD, isInternalEmail, isSuperAdmin
 } from './session.js';
 import { esc } from './util.js';
 import { icon } from './icons.js';
@@ -18,8 +18,14 @@ export const APPS = [
       description: 'Suppliers, disposables price comparison, kits stock with low-stock alerts, orders, invoices and payments.', load: () => import('../apps/inventory/index.js') },
     { route: 'communication', module: 'communication', title: 'Communication', icon: icon('communication'), image: 'assets/card-communication.svg',
       description: 'WhatsApp templates in English and Arabic, audiences from Loyalty, a send queue that survives refreshes, and a full message log.', load: () => import('../apps/communication/index.js') },
+    { route: 'hr', module: 'hr', title: 'Leaves & Overtime', icon: icon('hr'), image: 'assets/card-hr.svg',
+      description: 'Leave and overtime requests with automatic days, balances, hours and rates, approved by the Super Admin.', load: () => import('../apps/hr/index.js') },
+    { route: 'review', module: 'review', title: 'Performance Review', icon: icon('review'), image: 'assets/card-review.svg',
+      description: '360 reviews on the BioSenses core values: self and peer ratings with justifications, results for the Super Admin.', load: () => import('../apps/review/index.js') },
     { route: 'rnd', module: 'rnd', title: 'R&D Portal', icon: icon('rnd'), logo: 'assets/logo-symbol.png', image: 'assets/card-rnd.svg', external: 'https://hub.biosenseslabs.com/',
       description: 'Studies and research operations: patients, recruitment, scheduling, SOP execution, templates, financials and reports. Opens in a new tab with its own sign-in.', load: () => import('../apps/rnd/index.js') },
+    { route: 'acculab', module: 'acculab', title: 'Acculab', icon: icon('acculab'), image: 'assets/card-acculab.svg', external: 'https://acculab.me/landing-page',
+      description: 'The Acculab laboratory system. Opens in a new tab with its own sign-in.', load: () => import('../apps/rnd/index.js') },
     { route: 'admin', module: 'admin', title: 'Administration', icon: icon('admin'), image: 'assets/card-admin.svg',
       description: 'User accounts, roles and permissions, audit trail and data migration from the old apps.', load: () => import('../apps/admin/index.js') }
 ];
@@ -158,6 +164,24 @@ function renderShell() {
     root.querySelector('#menu-toggle').addEventListener('click', () => { side.classList.add('open'); bd.classList.add('open'); });
     bd.addEventListener('click', close);
     root.querySelector('#nav').addEventListener('click', e => { if (e.target.closest('a')) close(); });
+    watchApprovals();
+}
+
+// Super Admin: number of leave and overtime requests waiting for approval, shown on the menu item.
+let approvalWatch = null;
+function watchApprovals() {
+    approvalWatch && approvalWatch.forEach(u => u()); approvalWatch = null;
+    if (!isSuperAdmin() || !root.querySelector('#nav a[data-route="hr"]')) return;
+    const counts = { leaves: 0, overtime: 0 };
+    const paint = () => {
+        const a = root.querySelector('#nav a[data-route="hr"]'); if (!a) return;
+        let b = a.querySelector('.nav-badge'); const n = counts.leaves + counts.overtime;
+        if (!n) { if (b) b.remove(); return; }
+        if (!b) { b = document.createElement('span'); b.className = 'nav-badge'; a.appendChild(b); }
+        b.textContent = n; b.title = `${n} request${n === 1 ? '' : 's'} waiting for approval`;
+    };
+    const count = (v) => Object.values(v || {}).reduce((s, recs) => s + Object.values(recs || {}).filter(x => x && x.status === 'pending').length, 0);
+    approvalWatch = ['leaves', 'overtime'].map(k => onValue(r(`apps/hr/${k}`), s => { counts[k] = count(s.val()); paint(); }, () => {}));
 }
 
 function changeOwnPassword() {

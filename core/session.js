@@ -21,7 +21,10 @@ export const MODULES = [
     { key: 'loyalty', name: 'Loyalty (Athar)', route: 'loyalty', tabs: [['b2c', 'B2C'], ['b2b', 'B2B']] },
     { key: 'labInventory', name: 'Lab Inventory', route: 'inventory', tabs: [['comparison', 'Disposables Comparison'], ['suppliers', 'Suppliers'], ['kits', 'Kits'], ['orders', 'Orders'], ['invoices', 'Invoices']] },
     { key: 'communication', name: 'Communication', route: 'communication', tabs: [['templates', 'Templates'], ['send', 'Send'], ['log', 'Message Log']] },
+    { key: 'hr', name: 'Leaves & Overtime', route: 'hr', tabs: [['leaves', 'Leaves'], ['overtime', 'Overtime']] },
+    { key: 'review', name: 'Performance Review', route: 'review', tabs: [] },
     { key: 'rnd', name: 'R&D Portal', route: 'rnd', tabs: [] },
+    { key: 'acculab', name: 'Acculab', route: 'acculab', tabs: [] },
     { key: 'admin', name: 'Administration', route: 'admin', tabs: [['users', 'User accounts'], ['roles', 'Roles & permissions'], ['audit', 'Audit trail'], ['migration', 'Data migration']] }
 ];
 
