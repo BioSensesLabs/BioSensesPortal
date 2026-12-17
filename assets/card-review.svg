@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 700 300" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14b8a6"/><stop offset=".5" stop-color="#0a8f9a"/><stop offset="1" stop-color="#05668d"/></linearGradient>
+    <radialGradient id="gl" cx="0.6" cy="0.15" r=".7"><stop offset="0" stop-color="#ffffff" stop-opacity=".32"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.4" fill="#ffffff" fill-opacity=".13"/></pattern>
+    <linearGradient id="soft" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".30"/><stop offset="1" stop-color="#ffffff" stop-opacity=".08"/></linearGradient>
+  </defs>
+  <rect width="700" height="300" fill="url(#bg)"/>
+  <rect width="700" height="300" fill="url(#dots)"/>
+  <rect width="700" height="300" fill="url(#gl)"/>
+  <circle cx="660" cy="-30" r="150" fill="#ffffff" fill-opacity=".06"/>
+  <circle cx="90" cy="340" r="130" fill="#ffffff" fill-opacity=".05"/>
+  <g fill="none" stroke="#ffffff" stroke-linecap="round" stroke-linejoin="round">
+<g transform="translate(0 26) scale(.95) translate(25 0)">
+    <g stroke-width="3.5" stroke-opacity=".55" fill="none">
+      <path d="M392 78 A105 105 0 0 1 568 78"/><path d="M590 120 A105 105 0 0 1 520 250"/><path d="M440 250 A105 105 0 0 1 370 120"/>
+      <path d="M560 66 l10 12 -15 4 M527 258 l-10 -9 13 -7 M365 133 l3 -15 11 10"/>
+    </g>
+    <g stroke-width="5" stroke-opacity=".95">
+      <circle cx="480" cy="40" r="17" fill="#ffffff" fill-opacity=".15"/><path d="M450 92 c6 -18 18 -26 30 -26 s24 8 30 26"/>
+      <circle cx="620" cy="185" r="17" fill="#ffffff" fill-opacity=".15"/><path d="M590 237 c6 -18 18 -26 30 -26 s24 8 30 26"/>
+      <circle cx="340" cy="185" r="17" fill="#ffffff" fill-opacity=".15"/><path d="M310 237 c6 -18 18 -26 30 -26 s24 8 30 26"/>
+    </g>
+    <path d="M480 120 l14.5 29.4 32.5 4.7 -23.5 22.9 5.5 32.4 -29 -15.3 -29 15.3 5.5 -32.4 -23.5 -22.9 32.5 -4.7 z" fill="#ffffff" fill-opacity=".9" stroke="none"/>
+    <g fill="#ffffff" stroke="none" fill-opacity=".7"><path d="M250 80 l4 10 10 4 -10 4 -4 10 -4 -10 -10 -4 10 -4 z"/><path d="M640 70 l3 8 8 3 -8 3 -3 8 -3 -8 -8 -3 8 -3 z" fill-opacity=".5"/></g></g>
+  </g>
+</svg>
