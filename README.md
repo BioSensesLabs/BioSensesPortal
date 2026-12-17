@@ -103,6 +103,28 @@ What the migration fixes on the way:
 5. In the portal: **Administration → Backup & restore → Google Drive → Set up**, paste the Client ID, choose a folder name, **Save**.
 6. The first time you back up to Drive, a Google window asks you to sign in and allow access. The folder is created in that Google account's Drive.
 
+## 7. Leaves & Overtime, Performance Review, Acculab
+
+**Give access first:** in Administration → Roles & permissions, tick the new modules for each role
+(**Leaves & Overtime**: View + Add + Edit + Delete so people can manage their own requests; **Performance Review**: View;
+**Acculab**: View). The Super Admin always sees everything. Then publish the latest `database.rules.json`.
+
+**Leaves & Overtime**
+- Everyone sees only their own requests and can change or cancel them while they are Pending. Approved or rejected requests are locked.
+- Only the Super Admin approves or rejects (one by one or several at once, with a comment) and sees everyone's requests.
+  The number waiting is shown on the menu item.
+- Leave days are counted automatically: weekend (Friday and Saturday by default) and public holidays are skipped, half days count 0.5.
+- Balances per year: annual entitlement 14 days, 21 after 5 years of service (from the start date), sick leave 14 days; all editable.
+- Overtime: hours (past midnight allowed, minus breaks), day type, rate (×1.25 working day, ×1.5 weekend/holiday),
+  paid-equivalent hours, and an amount in JOD when an hourly rate is set for the person.
+- Balances & settings (Super Admin): start dates, own entitlements, hourly rates, rules, leave types and public holidays.
+
+**Performance Review (360)**
+- The Super Admin keeps the core values, creates a cycle, picks participants from the portal users, then opens it.
+- Every participant reviews themselves and every other participant on each core value: rating + written justification (required).
+- Only the Super Admin sees results: peer average per value, self vs peers, overall score (peers only; can be adjusted with a reason),
+  strengths, development areas, rank, trend vs last cycle and every justification with its reviewer. Export to Excel or print to PDF.
+
 ## Folder structure
 
 ```
@@ -120,6 +142,9 @@ core/                   Shared code used by every app
 apps/<app>/index.js     One folder per app (home, referral, loyalty, inventory, communication, admin)
 apps/admin/transforms.js  Converts each old database to the new structure
 apps/admin/backup.js      Backup now (computer / Google Drive) and restore
+apps/hr/                  Leaves & Overtime
+apps/review/              Performance Review (360)
+apps/rnd/                 Page for apps on their own website (R&D Portal, Acculab)
 database.rules.json     Realtime Database security rules
 storage.rules           Storage rules (invoice files)
 assets/                 Logo and card images
