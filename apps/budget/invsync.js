@@ -6,7 +6,7 @@
 // Expense key: inv_<invoiceId> (one expense per invoice, even if two people have Budget open).
 import { r, onValue, runTransaction } from '../../core/firebase.js';
 import { normName } from '../../core/util.js';
-import { r3, payList } from './calc.js';
+import { r3, payList } from './calc.js?v=2026.12.24-2';
 
 export const INV_DEFAULTS = { on: true, accountId: 'acc_5200', projectId: '', costCentreId: '', startDate: '', methodMap: {}, defaultSourceId: '' };
 export const invCfg = (ctx) => ({ ...INV_DEFAULTS, ...(ctx.CFG.invSync || {}), methodMap: { ...((ctx.CFG.invSync || {}).methodMap || {}) } });

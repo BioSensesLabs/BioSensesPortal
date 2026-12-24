@@ -2,9 +2,9 @@
 // payments by source and automatic checks.
 import { esc } from '../../core/util.js';
 import { statCards } from '../../core/ui.js';
-import { actuals, periodMonths, sliceSum, rollup, MONTHS, sum, r3, zeros, entryTotals, movements, sourceBalances, assetState, depByMonth, DEP_ACCOUNT } from './calc.js';
-import { barChart, donut, PALETTE } from './charts.js';
-import { periodBar, wirePeriod, periodText, periodDates, amt, amt0, monthLabel } from './index.js';
+import { actuals, periodMonths, sliceSum, rollup, MONTHS, sum, r3, zeros, entryTotals, movements, sourceBalances, assetState, depByMonth, DEP_ACCOUNT } from './calc.js?v=2026.12.24-2';
+import { barChart, donut, PALETTE } from './charts.js?v=2026.12.24-2';
+import { periodBar, wirePeriod, periodText, periodDates, amt, amt0, monthLabel } from './index.js?v=2026.12.24-2';
 
 export function render(ctx, body) {
     function draw() {

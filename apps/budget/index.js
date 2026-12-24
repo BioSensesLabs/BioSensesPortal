@@ -10,14 +10,14 @@ import { can, tabAllowed, isSuperAdmin } from '../../core/session.js';
 import { esc, todayStr, objToList, fmtMoney, byText, normName } from '../../core/util.js';
 import { toast, confirmBox, formModal, tabBar, pageHeader, badge } from '../../core/ui.js';
 import { audit, stamp } from '../../core/store.js';
-import { DEFAULT_SETTINGS, SOURCE_KINDS, accountTools, ymOf, MONTHS, DEP_ACCOUNT, entryTotals, budgetLines } from './calc.js';
-import { startInvSync, invCfg, methodKey, knownMethods } from './invsync.js';
+import { DEFAULT_SETTINGS, SOURCE_KINDS, accountTools, ymOf, MONTHS, DEP_ACCOUNT, entryTotals, budgetLines } from './calc.js?v=2026.12.24-2';
+import { startInvSync, invCfg, methodKey, knownMethods } from './invsync.js?v=2026.12.24-2';
 
 export const MOD = 'Budget';
 export const BUDGET_TABS = [['dashboard', 'Dashboard'], ['plan', 'Budget plan'], ['income', 'Sales & income'], ['expenses', 'Expenses'], ['payments', 'Payments'], ['assets', 'Fixed assets'], ['reports', 'Reports'], ['settings', 'Settings']];
 const VIEWS = {
-    dashboard: () => import('./dashboard.js'), plan: () => import('./plan.js'), income: () => import('./entries.js'), expenses: () => import('./entries.js'),
-    payments: () => import('./payments.js'), assets: () => import('./assets.js'), reports: () => import('./reports.js')
+    dashboard: () => import('./dashboard.js?v=2026.12.24-2'), plan: () => import('./plan.js?v=2026.12.24-2'), income: () => import('./entries.js?v=2026.12.24-2'), expenses: () => import('./entries.js?v=2026.12.24-2'),
+    payments: () => import('./payments.js?v=2026.12.24-2'), assets: () => import('./assets.js?v=2026.12.24-2'), reports: () => import('./reports.js?v=2026.12.24-2')
 };
 
 // ---------- Starter settings (created once, then fully editable) ----------

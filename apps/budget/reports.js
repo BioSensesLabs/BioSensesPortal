@@ -1,9 +1,9 @@
 // Budget · Reports. Every report follows the period, year and cost centre chosen at the top,
 // and can be exported to Excel or printed / saved as PDF.
 import { esc, downloadBlob, safeFileName, daysBetween } from '../../core/util.js';
-import { actuals, budgetLines, periodMonths, sliceSum, withChildren, MONTHS, sum, r3, zeros, entryTotals, movements, sourceBalances, depreciationSchedule, assetState, DEP_ACCOUNT } from './calc.js';
-import { meter } from './charts.js';
-import { periodBar, wirePeriod, periodText, periodDates, amt, amt0 } from './index.js';
+import { actuals, budgetLines, periodMonths, sliceSum, withChildren, MONTHS, sum, r3, zeros, entryTotals, movements, sourceBalances, depreciationSchedule, assetState, DEP_ACCOUNT } from './calc.js?v=2026.12.24-2';
+import { meter } from './charts.js?v=2026.12.24-2';
+import { periodBar, wirePeriod, periodText, periodDates, amt, amt0 } from './index.js?v=2026.12.24-2';
 
 export const REPORTS = [
     ['bva', 'Budget vs actual'], ['pl', 'Income statement (P&L)'], ['cash', 'Cash flow by source'], ['pay', 'Payables (unpaid expenses)'],

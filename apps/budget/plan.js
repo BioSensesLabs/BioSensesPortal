@@ -2,8 +2,8 @@
 import { esc, downloadBlob, safeFileName } from '../../core/util.js';
 import { toast, confirmBox, formModal, badge } from '../../core/ui.js';
 import { openImport } from '../../core/importer.js';
-import { MONTHS, zeros, sum, r3, actuals, budgetLines, depByMonth, DEP_ACCOUNT } from './calc.js';
-import { amt0 } from './index.js';
+import { MONTHS, zeros, sum, r3, actuals, budgetLines, depByMonth, DEP_ACCOUNT } from './calc.js?v=2026.12.24-2';
+import { amt0 } from './index.js?v=2026.12.24-2';
 
 const ALL = '*', GENERAL = '_';
 
