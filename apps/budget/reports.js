@@ -14,9 +14,10 @@ export function render(ctx, body) {
     let rep = 'bva', monthly = false, compareLy = false, versionId = null;
     function draw() {
         const y = ctx.period.year, months = periodMonths(ctx.period, ctx.today);
-        const vs = Object.entries(ctx.D.budgets[y] || {}).filter(([, v]) => v && v.name);
-        if (!vs.some(([id]) => id === versionId)) versionId = ctx.D.budgetActive[y] || (vs[0] || [])[0] || null;
-        const extra = `${rep === 'bva' ? `<select data-ver>${vs.map(([id, v]) => `<option value="${esc(id)}" ${id === versionId ? 'selected' : ''}>Compare: ${esc(v.name)}${ctx.D.budgetActive[y] === id ? ' ★' : ''}</option>`).join('') || '<option>No budget for this year</option>'}</select>` : ''}
+        // one project: choose which of its versions to compare; all projects: each project's active budget added up
+        const vs = ctx.projectId ? ctx.versionsOf(y, ctx.projectId).map(v => [v.id, v]) : [];
+        if (ctx.projectId && !vs.some(([id]) => id === versionId)) versionId = ctx.activeVid(y, ctx.projectId) || (vs[0] || [])[0] || null;
+        const extra = `${rep === 'bva' ? (ctx.projectId ? `<select data-ver>${vs.map(([id, v]) => `<option value="${esc(id)}" ${id === versionId ? 'selected' : ''}>Compare: ${esc(v.name)}${ctx.activeVid(y, ctx.projectId) === id ? ' ★' : ''}</option>`).join('') || '<option>No budget for this year</option>'}</select>` : '<span class="muted small">Budget: each project\'s active (★) version, added up</span>') : ''}
             ${rep === 'bva' || rep === 'pl' ? `<label class="check small"><input type="checkbox" data-monthly ${monthly ? 'checked' : ''}> Monthly columns</label>` : ''}
             ${rep === 'pl' ? `<label class="check small"><input type="checkbox" data-ly ${compareLy ? 'checked' : ''}> Compare with ${y - 1}</label>` : ''}`;
         const R = build(rep, y, months);
@@ -46,13 +47,14 @@ export function render(ctx, body) {
     };
 
     function build(rep, y, months) {
-        const per = periodText(ctx), ccTxt = ctx.ccId ? ` · ${ctx.ccName(ctx.ccId)}` : '';
-        const A = actuals(ctx.D, ctx.CFG, y, ccId());
+        const per = periodText(ctx), ccTxt = `${ctx.projectId ? ` · ${ctx.projName(ctx.projectId)}` : ' · all projects'}${ctx.ccId ? ` · ${ctx.ccName(ctx.ccId)}` : ''}`;
+        const D = ctx.DP();   // through the Project filter
+        const A = actuals(D, ctx.CFG, y, ccId());
         const tl = ctx.tools;
         const mlabels = MONTHS.slice(months[0], months[1] + 1);
         if (rep === 'bva' || rep === 'pl') {
-            const B = rep === 'bva' && versionId ? budgetLines((ctx.D.budgets[y] || {})[versionId], ccId()) : {};
-            const L = compareLy ? actuals(ctx.D, ctx.CFG, y - 1, ccId()) : null;
+            const B = rep !== 'bva' ? {} : ctx.projectId ? (versionId ? budgetLines((ctx.D.budgets[y] || {})[versionId], ccId()) : {}) : ctx.budgetFor(y, ccId(), '');
+            const L = compareLy ? actuals(D, ctx.CFG, y - 1, ccId()) : null;
             // planned depreciation = depreciation calculated from assets (same as the plan grid)
             const section = (type, label) => {
                 const map = type === 'revenue' ? A.rev : A.exp, lmap = L ? (type === 'revenue' ? L.rev : L.exp) : null;
@@ -92,8 +94,10 @@ export function render(ctx, body) {
         }
         const [from, to] = periodDates(ctx, months);
         if (rep === 'cash') {
-            const moves = movements(ctx.D);
-            const bal = sourceBalances(ctx.D.sources.slice().sort((a, b) => a.name.localeCompare(b.name)), moves, from, to);
+            const allMoves = movements(ctx.D), moves = allMoves.filter(m => !ctx.projectId || (m.projectId || ctx.defaultProject()) === ctx.projectId);
+            const srcs = ctx.D.sources.slice().sort((a, b) => a.name.localeCompare(b.name));
+            const balA = sourceBalances(srcs, allMoves, from, to), balP = sourceBalances(srcs, moves, from, to);
+            const bal = balA.map((x, i) => ({ ...x, in: balP[i].in, out: balP[i].out }));
             const inside = moves.filter(m => m.date >= from && m.date <= to);
             const byKind = (dir) => { const o = {}; inside.filter(m => m.dir === dir).forEach(m => { const k = m.kind === 'Expense' || m.kind === 'Income' ? ((tl.topOf(m.accountId) || {}).id === m.accountId ? (tl.byId.get(m.accountId) || {}).name : (tl.byId.get(m.accountId) || {}).name) || m.kind : m.kind; o[k] = (o[k] || 0) + m.base; }); return Object.entries(o).sort((a, b) => b[1] - a[1]); };
             const html = `<table class="table bg-rep">${head([{ l: 'Payment source' }, { l: 'Type' }, { l: 'Opening', num: true }, { l: 'Money in', num: true }, { l: 'Paid out', num: true }, { l: 'Closing', num: true }])}<tbody>
@@ -102,10 +106,10 @@ export function render(ctx, body) {
                 <tr class="bg-sec"><td colspan="6">MONEY IN BY CATEGORY</td></tr>${byKind('in').map(([k, v]) => `<tr><td colspan="5">${esc(k)}</td><td class="num">${amt(v)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">None</td></tr>'}
                 <tr class="bg-sec"><td colspan="6">PAID OUT BY CATEGORY</td></tr>${byKind('out').map(([k, v]) => `<tr><td colspan="5">${esc(k)}</td><td class="num">${amt(v)}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">None</td></tr>'}
             </tbody></table>`;
-            return { title: 'Cash flow by source', sub: `${esc(per)} · by payment date · transfers between sources are counted in and out`, html };
+            return { title: 'Cash flow by source', sub: `${esc(per)}${ctx.projectId ? ` · money in and paid out: ${esc(ctx.projName(ctx.projectId))} only; opening and closing balances: all projects (the sources are shared)` : ''} · by payment date · transfers between sources are counted in and out`, html };
         }
         if (rep === 'pay' || rep === 'rec') {
-            const isPay = rep === 'pay', coll = isPay ? ctx.D.expenses : ctx.D.income;
+            const isPay = rep === 'pay', coll = isPay ? D.expenses : D.income;
             const open = coll.filter(e => (!ctx.ccId || e.costCentreId === ctx.ccId)).map(e => ({ e, t: entryTotals(e, ctx.today) })).filter(x => x.t.balance > 0.0005);
             const B = [['Not due yet', -Infinity, 0], ['1–30 days', 1, 30], ['31–60', 31, 60], ['61–90', 61, 90], ['Over 90', 91, Infinity]];
             const bucket = (x) => { const d = daysBetween(x.e.dueDate || x.e.date, ctx.today); return B.findIndex(b => d >= b[1] && d <= b[2]); };
@@ -122,7 +126,7 @@ export function render(ctx, body) {
             return { title: isPay ? 'Payables (unpaid expenses)' : 'Receivables aging', sub: `As of today, all years${esc(ccTxt)} · age counted from the due date (or the entry date when there is none)`, html };
         }
         if (rep === 'dep') {
-            const list = ctx.D.assets.filter(a => !ctx.ccId || a.costCentreId === ctx.ccId).sort((a, b) => String(a.code).localeCompare(String(b.code), undefined, { numeric: true }));
+            const list = D.assets.filter(a => !ctx.ccId || a.costCentreId === ctx.ccId).sort((a, b) => String(a.code).localeCompare(String(b.code), undefined, { numeric: true }));
             const rowsHtml = list.map(a => {
                 const sch = depreciationSchedule(a), m = zeros(); sch.forEach(x => { if (x.ym.startsWith(String(y))) m[Number(x.ym.slice(5)) - 1] = x.dep; });
                 const s = assetState(a, `${y}-${String(months[1] + 1).padStart(2, '0')}`);
@@ -136,8 +140,8 @@ export function render(ctx, body) {
         if (rep === 'tax') {
             const inP = (e) => e.date >= from && e.date <= to && (!ctx.ccId || e.costCentreId === ctx.ccId);
             const outT = zeros(), inT = zeros(), salesNet = zeros(), buyNet = zeros();
-            ctx.D.income.filter(inP).forEach(e => { const t = entryTotals(e), i = Number(e.date.slice(5, 7)) - 1; outT[i] += t.taxBase; salesNet[i] += t.netBase; });
-            ctx.D.expenses.filter(inP).forEach(e => { const t = entryTotals(e), i = Number(e.date.slice(5, 7)) - 1; inT[i] += t.taxBase; buyNet[i] += t.netBase; });
+            D.income.filter(inP).forEach(e => { const t = entryTotals(e), i = Number(e.date.slice(5, 7)) - 1; outT[i] += t.taxBase; salesNet[i] += t.netBase; });
+            D.expenses.filter(inP).forEach(e => { const t = entryTotals(e), i = Number(e.date.slice(5, 7)) - 1; inT[i] += t.taxBase; buyNet[i] += t.netBase; });
             const html = `<table class="table bg-rep">${head([{ l: 'Month' }, { l: 'Sales (net)', num: true }, { l: 'Tax on sales (output)', num: true }, { l: 'Purchases (net)', num: true }, { l: 'Tax on purchases (input)', num: true }, { l: 'Output − input', num: true }])}<tbody>
                 ${mlabels.map((l, k) => { const i = months[0] + k; return `<tr><td>${l} ${y}</td><td class="num">${amt(salesNet[i])}</td><td class="num">${amt(outT[i])}</td><td class="num">${amt(buyNet[i])}</td><td class="num">${amt(inT[i])}</td><td class="num"><b>${amt(outT[i] - inT[i])}</b></td></tr>`; }).join('')}
                 <tr class="bg-tot"><td><b>Total</b></td><td class="num"><b>${amt(sliceSum(salesNet, months))}</b></td><td class="num"><b>${amt(sliceSum(outT, months))}</b></td><td class="num"><b>${amt(sliceSum(buyNet, months))}</b></td><td class="num"><b>${amt(sliceSum(inT, months))}</b></td><td class="num"><b>${amt(sliceSum(outT, months) - sliceSum(inT, months))}</b></td></tr></tbody></table>`;
@@ -149,8 +153,8 @@ export function render(ctx, body) {
         const bal = sourceBalances(ctx.D.sources, moves, '', endDate);
         const upTo = (e) => e.date <= endDate;
         const paidBy = (e) => { const t = entryTotals(e); const paid = r3(sum((e.payments ? Object.values(e.payments) : []).filter(p => p && (p.date || e.date) <= endDate).map(p => p.amount))); return r3((t.total - paid) * t.fx); };
-        const recv = sum(ctx.D.income.filter(upTo).map(paidBy).filter(v => v > 0)), payab = sum(ctx.D.expenses.filter(upTo).map(paidBy).filter(v => v > 0));
-        const nbv = sum(ctx.D.assets.filter(a => a.inUseDate <= endDate && !(a.disposedDate && a.disposedDate <= endDate)).map(a => assetState(a, ym).nbv));
+        const recv = sum(D.income.filter(upTo).map(paidBy).filter(v => v > 0)), payab = sum(D.expenses.filter(upTo).map(paidBy).filter(v => v > 0));
+        const nbv = sum(D.assets.filter(a => a.inUseDate <= endDate && !(a.disposedDate && a.disposedDate <= endDate)).map(a => assetState(a, ym).nbv));
         const cash = sum(bal.map(s => s.balance));
         const html = `<table class="table bg-rep">${head([{ l: 'Item' }, { l: ctx.CFG.baseCurrency, num: true }])}<tbody>
             <tr class="bg-sec"><td colspan="2">WHAT THE COMPANY HAS</td></tr>
@@ -162,10 +166,10 @@ export function render(ctx, body) {
             <tr class="bg-sec"><td colspan="2">WHAT THE COMPANY OWES</td></tr>
             <tr><td><b>Payables</b> <span class="muted small">expenses not paid yet</span></td><td class="num"><b>${amt(payab)}</b></td></tr>
             <tr class="bg-net"><td><b>Net position</b></td><td class="num"><b>${amt(cash + recv + nbv - payab)}</b></td></tr></tbody></table>`;
-        return { title: 'Financial position (summary)', sub: `On ${esc(endDate)} · a management summary from this module's records, not an audited balance sheet (loans, capital and other balances are not tracked here)`, html };
+        return { title: 'Financial position (summary)', sub: `On ${esc(endDate)}${ctx.projectId ? ` · ${esc(ctx.projName(ctx.projectId))}: receivables, payables and assets; cash: all projects (the sources are shared)` : ''} · a management summary from this module's records, not an audited balance sheet (loans, capital and other balances are not tracked here)`, html };
     }
     function depPlanned(y) {
-        const D = ctx.ccId ? ctx.D.assets.filter(a => a.costCentreId === ctx.ccId) : ctx.D.assets;
+        const A0 = ctx.DP().assets, D = ctx.ccId ? A0.filter(a => a.costCentreId === ctx.ccId) : A0;
         const out = zeros(); D.forEach(a => depreciationSchedule(a).forEach(x => { if (x.ym.startsWith(String(y))) out[Number(x.ym.slice(5)) - 1] += x.dep; })); return out;
     }
     function printReport(R) {

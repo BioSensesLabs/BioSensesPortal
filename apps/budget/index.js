@@ -2,14 +2,15 @@
 // Budget plan, sales & income, expenses (paid / unpaid, paid from which bank account or wallet), payments per source,
 // fixed assets with automatic depreciation, reports and fully editable settings.
 // Data: apps/budget/{ settings, accounts, costCentres, parties, sources, taxRates, currencies, assetCats,
-//                     expenses, income, transfers, recurring, assets, budgets/<year>/<versionId>, budgetActive/<year>,
+//                     projects, expenses, income, transfers, recurring, assets (each with projectId),
+//                     budgets/<year>/<versionId> (with projectId), budgetActive/<year>/<projectId>,
 //                     counters/<kind>/<year> }
 import { r, update, onValue, push, runTransaction, appPath } from '../../core/firebase.js';
 import { can, tabAllowed, isSuperAdmin } from '../../core/session.js';
 import { esc, todayStr, objToList, fmtMoney, byText, normName } from '../../core/util.js';
 import { toast, confirmBox, formModal, tabBar, pageHeader, badge } from '../../core/ui.js';
 import { audit, stamp } from '../../core/store.js';
-import { DEFAULT_SETTINGS, SOURCE_KINDS, accountTools, ymOf, MONTHS, DEP_ACCOUNT, entryTotals } from './calc.js';
+import { DEFAULT_SETTINGS, SOURCE_KINDS, accountTools, ymOf, MONTHS, DEP_ACCOUNT, entryTotals, budgetLines } from './calc.js';
 import { startInvSync, invCfg, methodKey, knownMethods } from './invsync.js';
 
 export const MOD = 'Budget';
@@ -42,6 +43,7 @@ export const SEED = {
         A(DEP_ACCOUNT, '5900', 'Depreciation', 'الاستهلاك', 'expense', 'acc_exp', { system: true }),
         A('acc_loss', '5950', 'Loss on asset disposal', 'خسائر بيع أصول', 'expense', 'acc_exp', { system: true })
     ]),
+    projects: { prj_bs: { name: 'BioSenses', active: true, isDefault: true, order: 1 }, prj_ax: { name: 'AXIOM', active: true, order: 2 } },
     costCentres: { cc_lab: { name: 'Lab', active: true }, cc_ho: { name: 'Head office', active: true }, cc_hv: { name: 'Home visits', active: true } },
     taxRates: { tax16: { name: 'General sales tax 16%', rate: 16 }, tax0: { name: 'Exempt 0%', rate: 0 } },
     currencies: { JOD: { code: 'JOD', rate: 1, base: true }, USD: { code: 'USD', rate: 0.709 }, EUR: { code: 'EUR', rate: 0.77 } },
@@ -59,10 +61,10 @@ export function mount(el) {
         canAdd: can('budget', 'add'), canEdit: can('budget', 'edit'), canDel: can('budget', 'delete'), superAdmin: isSuperAdmin(),
         D: emptyData(), CFG: { ...DEFAULT_SETTINGS }, tools: accountTools([]),
         // period shared by Dashboard, Payments and Reports
-        period: { kind: 'ytd', year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) - 1 }, ccId: '',
+        period: { kind: 'ytd', year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) - 1 }, ccId: '', projectId: '',
         planYear: Number(today.slice(0, 4))
     };
-    let tab = tabs[0][0], view = null, loaded = false, seeding = false, renderToken = 0, invStop = null;
+    let tab = tabs[0][0], view = null, loaded = false, seeding = false, migrating = false, renderToken = 0, invStop = null;
     const $ = (s) => el.querySelector(s);
 
     el.innerHTML = `${pageHeader({ title: 'Budget · الميزانية', subtitle: 'Budget plan, sales, expenses, payments by source, fixed assets and depreciation, with budget vs actual and financial reports', icon: '💰' })}
@@ -77,6 +79,25 @@ export function mount(el) {
         isClosed: (date) => !!(ctx.CFG.closedUntil && date && ymOf(date) <= ctx.CFG.closedUntil),
         closedMsg: () => `This month is closed (everything up to ${monthLabel(ctx.CFG.closedUntil)} is locked). Reopen it in Settings → General first.`,
         ccName: (id) => (ctx.D.costCentres.find(c => c.id === id) || {}).name || '',
+        // ---- projects (BioSenses, AXIOM, …): a level above cost centres; records without one belong to the default project
+        defaultProject: () => (ctx.D.projects.find(p => p.isDefault) || ctx.D.projects[0] || { id: 'prj_bs' }).id,
+        projOf: (rec) => (rec && rec.projectId) || ctx.defaultProject(),
+        projName: (id) => (ctx.D.projects.find(p => p.id === id) || {}).name || (id === 'prj_bs' ? 'BioSenses' : id ? '(deleted project)' : ''),
+        projOptions: (keep) => ctx.D.projects.filter(p => p.active !== false || p.id === keep).map(p => ({ value: p.id, label: p.name })),
+        inProject: (rec) => !ctx.projectId || ctx.projOf(rec) === ctx.projectId,
+        /** Data seen through the Project filter (sources, accounts and settings are shared). */
+        DP: (prj = ctx.projectId) => !prj ? ctx.D : { ...ctx.D, expenses: ctx.D.expenses.filter(e => ctx.projOf(e) === prj), income: ctx.D.income.filter(e => ctx.projOf(e) === prj), assets: ctx.D.assets.filter(e => ctx.projOf(e) === prj), transfers: ctx.D.transfers.filter(e => ctx.projOf(e) === prj), recurring: ctx.D.recurring.filter(e => ctx.projOf(e) === prj) },
+        /** Budget versions of a year for one project. */
+        versionsOf: (year, prj) => Object.entries(ctx.D.budgets[year] || {}).filter(([, v]) => v && v.name && ((v.projectId || ctx.defaultProject()) === prj)).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)),
+        /** The version used for budget vs actual for a project and year. */
+        activeVid: (year, prj) => { const a = ctx.D.budgetActive[year]; const id = typeof a === 'string' ? (prj === ctx.defaultProject() ? a : null) : (a || {})[prj]; return id && (ctx.D.budgets[year] || {})[id] ? id : null; },
+        /** Budget lines {acc:[12]} for the Project filter: one project's active budget, or all projects' active budgets added up. */
+        budgetFor(year, ccId = '', prj = ctx.projectId) {
+            const prjs = prj ? [prj] : ctx.D.projects.map(p => p.id);
+            const out = {};
+            prjs.forEach(p => { const vid = ctx.activeVid(year, p); if (!vid) return; Object.entries(budgetLines(ctx.D.budgets[year][vid], ccId)).forEach(([acc, arr]) => { const o = out[acc] = out[acc] || Array(12).fill(0); arr.forEach((v, i) => { o[i] += v; }); }); });
+            return out;
+        },
         srcName: (id) => { const s = ctx.D.sources.find(x => x.id === id); return s ? s.name : (id ? '(deleted source)' : ''); },
         srcOptions: (keep) => ctx.D.sources.filter(s => s.active !== false || s.id === keep).sort((a, b) => byText(a.name, b.name)).map(s => ({ value: s.id, label: `${s.name}${s.kind ? ' · ' + s.kind : ''}` })),
         ccOptions: (keep) => ctx.D.costCentres.filter(c => c.active !== false || c.id === keep).sort((a, b) => byText(a.name, b.name)).map(c => ({ value: c.id, label: c.name })),
@@ -108,26 +129,43 @@ export function mount(el) {
         stamp
     });
 
-    function emptyData() { return { accounts: [], costCentres: [], parties: [], sources: [], taxRates: [], currencies: [], assetCats: [], expenses: [], income: [], transfers: [], recurring: [], assets: [], budgets: {}, budgetActive: {} }; }
+    function emptyData() { return { projects: [], accounts: [], costCentres: [], parties: [], sources: [], taxRates: [], currencies: [], assetCats: [], expenses: [], income: [], transfers: [], recurring: [], assets: [], budgets: {}, budgetActive: {} }; }
 
     const unsub = onValue(r(base), snap => {
         const v = snap.val() || {};
         const D = emptyData();
-        ['accounts', 'costCentres', 'parties', 'sources', 'taxRates', 'assetCats', 'expenses', 'income', 'transfers', 'recurring', 'assets'].forEach(k => { D[k] = objToList(v[k]); });
+        ['projects', 'accounts', 'costCentres', 'parties', 'sources', 'taxRates', 'assetCats', 'expenses', 'income', 'transfers', 'recurring', 'assets'].forEach(k => { D[k] = objToList(v[k]); });
         D.currencies = objToList(v.currencies).map(c => ({ ...c, code: c.code || c.id }));
         D.budgets = v.budgets || {}; D.budgetActive = v.budgetActive || {};
         ctx.D = D; ctx.CFG = { ...DEFAULT_SETTINGS, ...(v.settings || {}) };
         if (!Array.isArray(ctx.CFG.paymentMethods)) ctx.CFG.paymentMethods = Object.values(ctx.CFG.paymentMethods || {});
         ctx.tools = accountTools(D.accounts);
+        D.projects.sort((a, b) => (a.order || 99) - (b.order || 99) || byText(a.name, b.name));
         if (!D.accounts.length && !seeding && (ctx.canAdd || ctx.canEdit)) { seeding = true; seedDefaults(); return; }
+        if (!D.projects.length) D.projects = Object.entries(SEED.projects).map(([id, p]) => ({ id, ...p })); // until the projects are saved
+        if (!(v.settings || {}).projectsReady && !migrating && (ctx.canAdd || ctx.canEdit)) { migrating = true; migrateProjects(v); }
         const first = !loaded; loaded = true;
         if (!invStop) invStop = startInvSync(ctx, () => { if (view && view.invStatus) view.invStatus(); });
         else if (ctx.invSyncKick) ctx.invSyncKick();
         if (first || !view || !view.update) render(); else { try { view.update(); } catch (e) { console.error(e); render(); } }
     }, e => { $('#bg-body').innerHTML = `<div class="card"><b>The Budget data could not load.</b><p class="muted">${esc(e.message || e)}. If this keeps happening, paste the latest database.rules.json into Firebase.</p></div>`; });
 
+    // One time: create BioSenses and AXIOM, and put every existing record and budget under BioSenses.
+    async function migrateProjects(v) {
+        const u = {}, def = 'prj_bs';
+        if (!v.projects) Object.entries(SEED.projects).forEach(([id, p]) => { u[`${base}/projects/${id}`] = p; });
+        let n = 0;
+        ['expenses', 'income', 'assets', 'transfers', 'recurring'].forEach(k => Object.entries(v[k] || {}).forEach(([id, rec]) => { if (rec && typeof rec === 'object' && !rec.projectId) { u[`${base}/${k}/${id}/projectId`] = def; n++; } }));
+        let nv = 0;
+        Object.entries(v.budgets || {}).forEach(([y, vs]) => Object.entries(vs || {}).forEach(([id, ver]) => { if (ver && ver.name && !ver.projectId) { u[`${base}/budgets/${y}/${id}/projectId`] = def; nv++; } }));
+        Object.entries(v.budgetActive || {}).forEach(([y, a]) => { if (typeof a === 'string') u[`${base}/budgetActive/${y}`] = { [def]: a }; });
+        u[`${base}/settings/projectsReady`] = true;
+        try { await update(r('/'), u); audit(MOD, 'Update', `Added projects BioSenses and AXIOM; set ${n} existing records and ${nv} budget versions to BioSenses`); }
+        catch (e) { console.error(e); migrating = false; toast('Could not set up the projects: ' + (e.message || e), 'err', 6000); }
+    }
+
     async function seedDefaults() {
-        const u = { [`${base}/settings`]: { ...DEFAULT_SETTINGS, seededAt: Date.now() } };
+        const u = { [`${base}/settings`]: { ...DEFAULT_SETTINGS, seededAt: Date.now(), projectsReady: true } };
         Object.entries(SEED).forEach(([k, obj]) => Object.entries(obj).forEach(([id, val]) => { u[`${base}/${k}/${id}`] = val; }));
         try { await update(r('/'), u); audit(MOD, 'Create', 'Created the starter chart of accounts, cost centres, tax rates, currencies and asset categories'); }
         catch (e) { console.error(e); seeding = false; toast('Could not create the starter settings: ' + (e.message || e), 'err', 6000); }
@@ -170,6 +208,7 @@ export function periodBar(ctx, { cc = true, kinds = ['month', 'quarter', 'ytd', 
         <div class="bg-chips">${kinds.map(k => `<button class="bg-chip ${p.kind === k ? 'on' : ''}" data-pk="${k}">${KL[k]}</button>`).join('')}</div>
         <select data-py>${ys.map(y => `<option ${y === p.year ? 'selected' : ''}>${y}</option>`).join('')}</select>
         ${p.kind === 'month' || p.kind === 'quarter' ? `<select data-pm>${(p.kind === 'month' ? MONTHS.map((m, i) => [i, m]) : [[0, 'Q1 (Jan–Mar)'], [3, 'Q2 (Apr–Jun)'], [6, 'Q3 (Jul–Sep)'], [9, 'Q4 (Oct–Dec)']]).map(([i, l]) => `<option value="${i}" ${(p.kind === 'month' ? p.month === i : Math.floor(p.month / 3) * 3 === i) ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
+        <select data-pprj><option value="">All projects</option>${ctx.projOptions(ctx.projectId).map(o => `<option value="${esc(o.value)}" ${o.value === ctx.projectId ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
         ${cc ? `<select data-pcc><option value="">All cost centres</option>${ctx.ccOptions(ctx.ccId).map(o => `<option value="${esc(o.value)}" ${o.value === ctx.ccId ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>` : ''}
         ${extra}
     </div>`;
@@ -179,6 +218,7 @@ export function wirePeriod(ctx, root, onChange) {
     const y = root.querySelector('[data-py]'); if (y) y.addEventListener('change', () => { ctx.period.year = Number(y.value); onChange(); });
     const m = root.querySelector('[data-pm]'); if (m) m.addEventListener('change', () => { ctx.period.month = Number(m.value); onChange(); });
     const c = root.querySelector('[data-pcc]'); if (c) c.addEventListener('change', () => { ctx.ccId = c.value; onChange(); });
+    const pj = root.querySelector('[data-pprj]'); if (pj) pj.addEventListener('change', () => { ctx.projectId = pj.value; onChange(); });
 }
 export function periodText(ctx) {
     const p = ctx.period;
@@ -226,7 +266,9 @@ function renderSettings(ctx, body) {
                 <div class="card-head"><div><h3>Chart of accounts · دليل الحسابات</h3><p class="muted small">Your own revenue and expense categories with sub-categories, in English and Arabic. Entries go to the lowest level; reports add sub-accounts into their parent.</p></div>${ed ? '<button class="btn btn-primary btn-sm" data-acc-add>+ Account</button>' : ''}</div>
                 <div class="dt-scroll"><table class="table"><thead><tr><th style="width:70px">Code</th><th>Account</th><th style="width:110px">Type</th><th class="col-actions"></th></tr></thead><tbody>${accRows}</tbody></table></div>
             </div>
-            ${simple('Cost centres & projects', 'Track budget and actuals separately (e.g. Lab, Head office, a study).', 'costCentres',
+            ${simple('Projects', 'The top level: every entry, asset, transfer and budget belongs to one project. Cost centres sit under projects.', 'projects',
+                D.projects.map(p => `<tr><td><b>${esc(p.name)}</b>${p.isDefault ? ' ' + badge('default', 'blue') : ''}</td><td class="num">${projectUse(ctx, p.id)}</td><td>${p.active === false ? badge('Inactive', 'gray') : badge('Active', 'green')}</td>${act('projects', p.id, !projectUse(ctx, p.id) && !p.isDefault)}</tr>`).join(''), ['Project', 'Records', 'Status'], 'Project')}
+            ${simple('Cost centres', 'Track budget and actuals separately inside a project (e.g. Lab, Head office, Home visits).', 'costCentres',
                 D.costCentres.sort((a, b) => byText(a.name, b.name)).map(c => `<tr><td><b>${esc(c.name)}</b>${c.notes ? `<div class="muted small">${esc(c.notes)}</div>` : ''}</td><td>${c.active === false ? badge('Inactive', 'gray') : badge('Active', 'green')}</td>${act('costCentres', c.id)}</tr>`).join(''), ['Name', 'Status'], 'Cost centre')}
             ${simple('Customers & vendors', 'Insurance companies, B2B labs, sponsors and suppliers. Lab Inventory suppliers are also offered as vendors.', 'parties',
                 D.parties.sort((a, b) => byText(a.name, b.name)).map(p => `<tr><td><b>${esc(p.name)}</b>${p.phone ? `<div class="muted small">${esc(p.phone)}</div>` : ''}</td><td>${esc({ customer: 'Customer / payer', vendor: 'Vendor', both: 'Both' }[p.kind] || '')}</td><td class="num">${p.termsDays ? esc(p.termsDays) + ' days' : ''}</td>${act('parties', p.id)}</tr>`).join(''), ['Name', 'Type', 'Payment terms'], 'Customer / vendor')}
@@ -268,6 +310,8 @@ function renderSettings(ctx, body) {
     return { update: draw, invStatus: draw, destroy: () => body.removeEventListener('click', onClick) };
 }
 
+const projectUse = (ctx, id) => ['expenses', 'income', 'assets', 'transfers', 'recurring'].reduce((n, k) => n + ctx.D[k].filter(x => ctx.projOf(x) === id).length, 0)
+    + Object.values(ctx.D.budgets).reduce((n, vs) => n + Object.values(vs || {}).filter(v => v && v.name && (v.projectId || ctx.defaultProject()) === id).length, 0);
 const movesCount = (ctx, srcId) => ctx.D.expenses.filter(e => (e.payments ? Object.values(e.payments) : []).some(p => p && p.sourceId === srcId)).length
     + ctx.D.income.filter(e => (e.payments ? Object.values(e.payments) : []).some(p => p && p.sourceId === srcId)).length
     + ctx.D.transfers.filter(t => t.fromId === srcId || t.toId === srcId).length + ctx.D.assets.filter(a => a.paidFromId === srcId || a.disposalSourceId === srcId).length;
@@ -326,6 +370,7 @@ const LOOKUPS = {
         { key: 'notes', label: 'Notes', type: 'textarea', rows: 2, span: 3 },
         { key: 'active', label: 'Active (offered when paying)', type: 'checkbox', default: true, span: 3 }
     ] },
+    projects: { label: 'project', fields: () => [{ key: 'name', label: 'Name', required: true, span: 2 }, { key: 'order', label: 'Order', type: 'number', min: 1, span: 1 }, { key: 'notes', label: 'Notes', span: 3 }, { key: 'isDefault', label: 'Default for new entries', type: 'checkbox', span: 3 }, { key: 'active', label: 'Active (offered in new entries)', type: 'checkbox', default: true, span: 3 }] },
     costCentres: { label: 'cost centre', fields: () => [{ key: 'name', label: 'Name', required: true, span: 3 }, { key: 'notes', label: 'Notes', span: 3 }, { key: 'active', label: 'Active', type: 'checkbox', default: true, span: 3 }] },
     parties: { label: 'customer / vendor', fields: () => [
         { key: 'name', label: 'Name', required: true, span: 2 },
@@ -358,10 +403,17 @@ function editLookup(ctx, key, rec) {
             if (list.some(x => normName(x[nameKey]) === normName(d[nameKey]) && (!rec || x.id !== rec.id))) return `"${d[nameKey]}" already exists.`;
             if (key === 'assetCats') { d.lifeMonths = Math.round(Number(d.lifeYears) * 12); delete d.lifeYears; if (d.method === 'declining' && !(d.dbRate > 0)) return 'Enter the declining rate.'; }
             if (key === 'currencies' && !(d.rate > 0)) return 'The rate must be more than 0.';
+            if (key === 'projects' && rec && rec.isDefault && !d.isDefault) return 'Choose another project as the default instead (open it and tick "Default").';
+            if (key === 'projects' && d.isDefault && d.active === false) return 'The default project must be active.';
             const id = rec ? rec.id : (key === 'currencies' ? d.code : ctx.newKey(key));
             const out = { ...(rec || {}), ...d }; delete out.id;
             Object.keys(out).forEach(k => { if (out[k] === null || out[k] === undefined) out[k] = ''; });
-            await ctx.save(`${key}/${id}`, out, rec ? 'Update' : 'Create', `${rec ? 'Updated' : 'Added'} ${L.label} ${d[nameKey]}`, d[nameKey]);
+            if (key === 'projects' && d.isDefault) {
+                const u = { [`projects/${id}`]: out };
+                ctx.D.projects.filter(p => p.id !== id && p.isDefault).forEach(p => { u[`projects/${p.id}/isDefault`] = false; });
+                // records saved before projects existed belong to the old default: pin them first
+                await ctx.saveMany(u, rec ? 'Update' : 'Create', `${rec ? 'Updated' : 'Added'} project ${d.name} (default)`, d.name);
+            } else await ctx.save(`${key}/${id}`, out, rec ? 'Update' : 'Create', `${rec ? 'Updated' : 'Added'} ${L.label} ${d[nameKey]}`, d[nameKey]);
             toast(`${L.label[0].toUpperCase() + L.label.slice(1)} saved.`);
         }
     });
@@ -374,6 +426,7 @@ async function deleteLookup(ctx, key, rec) {
     if (key === 'costCentres') used = ctx.D.expenses.filter(e => e.costCentreId === rec.id).length + ctx.D.income.filter(e => e.costCentreId === rec.id).length + ctx.D.assets.filter(a => a.costCentreId === rec.id).length;
     if (key === 'parties') used = ctx.D.expenses.filter(e => e.vendorId === rec.id).length + ctx.D.income.filter(e => e.customerId === rec.id).length;
     if (key === 'assetCats') used = ctx.D.assets.filter(a => a.categoryId === rec.id).length;
+    if (key === 'projects') { if (rec.isDefault) return toast('The default project cannot be deleted.', 'warn'); used = projectUse(ctx, rec.id); }
     if (key === 'taxRates') used = 0; // entries keep their own rate
     if (used) return toast(`"${rec.name || rec.code}" is used by ${used} record(s). Make it inactive or change those first.`, 'warn', 6000);
     if (!await confirmBox(`Delete the ${L.label} "${rec.name || rec.code}"?`)) return;
@@ -404,12 +457,13 @@ function editGeneral(ctx) {
 }
 
 /** Used by the entries screen: what is left of the budget for an account in a month. */
-export function budgetLeft(ctx, accountId, date, excludeId) {
+export function budgetLeft(ctx, accountId, date, excludeId, projectId) {
     const y = Number(String(date).slice(0, 4)), m = Number(String(date).slice(5, 7)) - 1;
-    const vid = ctx.D.budgetActive[y]; const ver = vid && ctx.D.budgets[y] && ctx.D.budgets[y][vid];
+    const prj = projectId || ctx.defaultProject();
+    const vid = ctx.activeVid(y, prj); const ver = vid && ctx.D.budgets[y] && ctx.D.budgets[y][vid];
     if (!ver || !ver.lines || !ver.lines[accountId]) return null;
     const planned = Object.values(ver.lines[accountId]).reduce((s, arr) => s + (Number((Array.isArray(arr) ? arr : Object.values(arr || {}))[m]) || 0), 0);
-    const spent = ctx.D.expenses.filter(e => e.id !== excludeId && e.accountId === accountId && String(e.date).slice(0, 7) === String(date).slice(0, 7))
+    const spent = ctx.D.expenses.filter(e => e.id !== excludeId && ctx.projOf(e) === prj && e.accountId === accountId && String(e.date).slice(0, 7) === String(date).slice(0, 7))
         .reduce((s, e) => s + (ctx.CFG.expenseBasis === 'net' ? entryTotals(e).netBase : entryTotals(e).totalBase), 0);
     return { planned, spent, left: planned - spent };
 }
@@ -432,6 +486,7 @@ function invCard(ctx, ed) {
         <table class="table kv-table"><tbody>
             <tr><td>Status</td><td><b>${esc(invStatusText(ctx))}</b></td></tr>
             <tr><td>Category</td><td>${esc(ctx.tools.label(c.accountId))}</td></tr>
+            <tr><td>Project</td><td>${esc(ctx.projName(c.projectId || ctx.defaultProject()))}</td></tr>
             <tr><td>Cost centre</td><td>${esc(ctx.ccName(c.costCentreId) || '— None —')}</td></tr>
             <tr><td>Invoices from</td><td>${c.startDate ? esc(c.startDate) : 'All invoices'} · expense date = invoice date</td></tr>
             ${methods.map(m => { const sid = c.methodMap[methodKey(m)]; const auto = !sid ? (ctx.D.sources.find(s => normName(s.name) === normName(m)) || ctx.D.sources.find(s => s.id === c.defaultSourceId)) : null; return `<tr><td>Paid by ${esc(m)} →</td><td>${sid ? esc(ctx.srcName(sid)) : auto ? `${esc(auto.name)} <span class="muted small">(automatic)</span>` : '<span class="req">not linked — payments will have no source</span>'}</td></tr>`; }).join('')}
@@ -440,13 +495,14 @@ function invCard(ctx, ed) {
 function editInvLink(ctx) {
     const c = invCfg(ctx);
     const methods = ctx.invMethods || knownMethods(ctx, []);
-    const values = { on: c.on, accountId: c.accountId, costCentreId: c.costCentreId, startDate: c.startDate, defaultSourceId: c.defaultSourceId };
+    const values = { on: c.on, accountId: c.accountId, projectId: c.projectId || ctx.defaultProject(), costCentreId: c.costCentreId, startDate: c.startDate, defaultSourceId: c.defaultSourceId };
     methods.forEach((m, i) => { values[`m_${i}`] = c.methodMap[methodKey(m)] || ''; });
     formModal({
         title: 'Lab Inventory link', size: 'md', values,
         fields: [
             { key: 'on', label: 'Add Lab Inventory invoices to Expenses automatically', type: 'checkbox', span: 3 },
             { key: 'accountId', label: 'Category for these expenses', type: 'select', required: true, options: ctx.accOptions('expense', c.accountId), span: 2 },
+            { key: 'projectId', label: 'Project', type: 'select', required: true, options: ctx.projOptions(c.projectId), span: 1 },
             { key: 'costCentreId', label: 'Cost centre', type: 'select', placeholder: '— None —', options: ctx.ccOptions(c.costCentreId), span: 1 },
             { key: 'startDate', label: 'Only invoices dated from (optional)', type: 'date', span: 1, help: 'Empty = every invoice' },
             { key: 'defaultSourceId', label: 'Any other payment method → ', type: 'select', placeholder: '— no source —', options: ctx.srcOptions(c.defaultSourceId), span: 2 },
@@ -456,7 +512,7 @@ function editInvLink(ctx) {
         onSave: async (d) => {
             const methodMap = {};
             methods.forEach((m, i) => { if (d[`m_${i}`]) methodMap[methodKey(m)] = d[`m_${i}`]; });
-            const out = { on: !!d.on, accountId: d.accountId, costCentreId: d.costCentreId || '', startDate: d.startDate || '', defaultSourceId: d.defaultSourceId || '', methodMap };
+            const out = { on: !!d.on, accountId: d.accountId, projectId: d.projectId || '', costCentreId: d.costCentreId || '', startDate: d.startDate || '', defaultSourceId: d.defaultSourceId || '', methodMap };
             await ctx.save('settings/invSync', out, 'Update', `Lab Inventory link ${out.on ? 'on' : 'off'} · category ${ctx.tools.label(out.accountId)}`);
             toast('Lab Inventory link saved. Expenses update in a moment.');
             setTimeout(() => ctx.invSyncNow && ctx.invSyncNow(), 300);

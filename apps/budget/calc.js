@@ -183,15 +183,15 @@ export function withChildren(map, tools, id) {
  */
 export function movements(D) {
     const out = [];
-    D.expenses.forEach(e => { const fx = Number(e.fxRate) > 0 ? Number(e.fxRate) : 1; payList(e).forEach((p, i) => out.push({ date: p.date || e.date, sourceId: p.sourceId || '', dir: 'out', amount: r3(p.amount), base: r3((Number(p.amount) || 0) * fx), method: p.method || '', kind: 'Expense', ref: e.number || '', label: e.vendorName || e.description || '', accountId: e.accountId, entryId: e.id, idx: i, reference: p.reference || '' })); });
-    D.income.forEach(e => { const fx = Number(e.fxRate) > 0 ? Number(e.fxRate) : 1; payList(e).forEach((p, i) => out.push({ date: p.date || e.date, sourceId: p.sourceId || '', dir: 'in', amount: r3(p.amount), base: r3((Number(p.amount) || 0) * fx), method: p.method || '', kind: 'Income', ref: e.number || '', label: e.customerName || e.description || '', accountId: e.accountId, entryId: e.id, idx: i, reference: p.reference || '' })); });
+    D.expenses.forEach(e => { const fx = Number(e.fxRate) > 0 ? Number(e.fxRate) : 1; payList(e).forEach((p, i) => out.push({ date: p.date || e.date, sourceId: p.sourceId || '', dir: 'out', amount: r3(p.amount), base: r3((Number(p.amount) || 0) * fx), method: p.method || '', kind: 'Expense', ref: e.number || '', label: e.vendorName || e.description || '', accountId: e.accountId, entryId: e.id, idx: i, reference: p.reference || '', projectId: e.projectId || '' })); });
+    D.income.forEach(e => { const fx = Number(e.fxRate) > 0 ? Number(e.fxRate) : 1; payList(e).forEach((p, i) => out.push({ date: p.date || e.date, sourceId: p.sourceId || '', dir: 'in', amount: r3(p.amount), base: r3((Number(p.amount) || 0) * fx), method: p.method || '', kind: 'Income', ref: e.number || '', label: e.customerName || e.description || '', accountId: e.accountId, entryId: e.id, idx: i, reference: p.reference || '', projectId: e.projectId || '' })); });
     D.assets.forEach(a => {
-        if (a.paidFromId && a.cost) out.push({ date: a.purchaseDate || a.inUseDate, sourceId: a.paidFromId, dir: 'out', amount: r3(a.cost), base: r3(a.cost), method: '', kind: 'Asset bought', ref: a.code || '', label: a.name, entryId: a.id });
-        if (a.disposedDate && Number(a.disposalAmount) > 0 && a.disposalSourceId) out.push({ date: a.disposedDate, sourceId: a.disposalSourceId, dir: 'in', amount: r3(a.disposalAmount), base: r3(a.disposalAmount), method: '', kind: 'Asset sold', ref: a.code || '', label: a.name, entryId: a.id });
+        if (a.paidFromId && a.cost) out.push({ date: a.purchaseDate || a.inUseDate, sourceId: a.paidFromId, dir: 'out', amount: r3(a.cost), base: r3(a.cost), method: '', kind: 'Asset bought', ref: a.code || '', label: a.name, entryId: a.id, projectId: a.projectId || '' });
+        if (a.disposedDate && Number(a.disposalAmount) > 0 && a.disposalSourceId) out.push({ date: a.disposedDate, sourceId: a.disposalSourceId, dir: 'in', amount: r3(a.disposalAmount), base: r3(a.disposalAmount), method: '', kind: 'Asset sold', ref: a.code || '', label: a.name, entryId: a.id, projectId: a.projectId || '' });
     });
     D.transfers.forEach(t => {
-        out.push({ date: t.date, sourceId: t.fromId, dir: 'out', amount: r3(t.amount), base: r3(t.amount), method: 'Transfer', kind: 'Transfer', ref: '', label: `To ${t.toName || ''}`.trim(), entryId: t.id, note: t.note || '' });
-        out.push({ date: t.date, sourceId: t.toId, dir: 'in', amount: r3(t.amount), base: r3(t.amount), method: 'Transfer', kind: 'Transfer', ref: '', label: `From ${t.fromName || ''}`.trim(), entryId: t.id, note: t.note || '' });
+        out.push({ date: t.date, sourceId: t.fromId, dir: 'out', amount: r3(t.amount), base: r3(t.amount), method: 'Transfer', kind: 'Transfer', ref: '', label: `To ${t.toName || ''}`.trim(), entryId: t.id, note: t.note || '', projectId: t.projectId || '' });
+        out.push({ date: t.date, sourceId: t.toId, dir: 'in', amount: r3(t.amount), base: r3(t.amount), method: 'Transfer', kind: 'Transfer', ref: '', label: `From ${t.fromName || ''}`.trim(), entryId: t.id, note: t.note || '', projectId: t.projectId || '' });
     });
     return out.sort((a, b) => String(b.date).localeCompare(String(a.date)));
 }

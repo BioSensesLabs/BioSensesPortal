@@ -13,12 +13,14 @@ export function render(ctx, body) {
     function draw() {
         const months = periodMonths(ctx.period, ctx.today);
         const [from, to] = periodDates(ctx, months);
-        const moves = movements(ctx.D);
+        const allMoves = movements(ctx.D).map(m => ({ ...m, projectId: m.projectId || ctx.defaultProject() }));
+        const moves = allMoves.filter(m => !ctx.projectId || m.projectId === ctx.projectId);
         const inPeriod = moves.filter(m => m.date >= from && m.date <= to);
         const sources = ctx.D.sources.slice().sort((a, b) => byText(a.name, b.name));
-        const bal = sourceBalances(sources, moves, from, to);
+        const balAll = sourceBalances(sources, allMoves, from, to), balP = sourceBalances(sources, moves, from, to);
+        const bal = balAll.map((s, i) => ({ ...s, in: balP[i].in, out: balP[i].out, count: balP[i].count }));
         const noSrc = inPeriod.filter(m => !m.sourceId || !ctx.D.sources.some(s => s.id === m.sourceId));
-        const unpaid = ctx.D.expenses.map(e => ({ e, t: entryTotals(e, ctx.today) })).filter(x => x.t.balance > 0.0005);
+        const unpaid = ctx.DP().expenses.map(e => ({ e, t: entryTotals(e, ctx.today) })).filter(x => x.t.balance > 0.0005);
         const y = ctx.period.year;
         const monthly = (dir) => sources.map(s => ({ name: s.name, color: colorOf(s.id), values: MONTHS.map((_, i) => r3(sum(moves.filter(m => m.sourceId === s.id && m.dir === dir && m.date.startsWith(`${y}-${String(i + 1).padStart(2, '0')}`)).map(m => m.base)))) })).filter(b => b.values.some(v => v));
         const bars = monthly(view);
@@ -26,9 +28,9 @@ export function render(ctx, body) {
             ${periodBar(ctx, { cc: false, extra: ctx.canAdd ? '<span style="flex:1"></span><button class="btn btn-primary btn-sm" data-transfer>⇄ Transfer between sources</button>' : '' })}
             <div class="bg-src-grid">${bal.map(s => `<div class="card bg-src" style="--c:${colorOf(s.id)}">
                 <div class="bg-src-top"><span class="bg-dot"></span><div><b>${esc(s.name)}</b><div class="muted small">${esc([s.kind, s.holder, s.bank].filter(Boolean).join(' · '))}</div></div>${s.active === false ? badge('Inactive', 'gray') : ''}</div>
-                <div class="bg-src-bal ${s.balance < 0 ? 'neg' : ''}">${amt(s.balance)} <small>${esc(ctx.CFG.baseCurrency)}</small></div>
+                <div class="bg-src-bal ${s.balance < 0 ? 'neg' : ''}">${amt(s.balance)} <small>${esc(ctx.CFG.baseCurrency)}${ctx.projectId ? ' · all projects' : ''}</small></div>
                 <div class="bg-src-rows"><span>Opening <b>${amt(s.open)}</b></span><span class="in">In <b>${s.in ? '+' : ''}${amt(s.in)}</b></span><span class="out">Paid <b>${s.out ? '−' : ''}${amt(s.out)}</b></span></div>
-                <div class="muted small">${s.count} movement${s.count === 1 ? '' : 's'} · ${esc(periodText(ctx))}</div>
+                <div class="muted small">${ctx.projectId ? `In / paid: ${esc(ctx.projName(ctx.projectId))} only · ` : ''}${s.count} movement${s.count === 1 ? '' : 's'} · ${esc(periodText(ctx))}</div>
             </div>`).join('') || '<div class="card">No payment sources yet. Add your bank accounts and wallets in Settings → Payment sources.</div>'}</div>
             ${noSrc.length ? `<div class="notice">${noSrc.length} payment(s) in this period have no payment source (${amt(sum(noSrc.map(m => m.base)))} ${esc(ctx.CFG.baseCurrency)}). Open them to choose where they were paid from.</div>` : ''}
             <div class="bg-row2">
@@ -49,6 +51,7 @@ export function render(ctx, body) {
             exportName: 'Budget_Payments', sheetName: 'Payments', initialSort: { key: 'date', dir: 'desc' }, searchPlaceholder: 'Search reference, name, number…',
             columns: [
                 { key: 'date', label: 'Date', filter: 'range' },
+                { key: 'project', label: 'Project', value: m => ctx.projName(m.projectId || ctx.defaultProject()), filter: true },
                 { key: 'source', label: 'Source', value: m => ctx.srcName(m.sourceId) || '(none)', filter: true, render: m => `<span class="bg-dot" style="--c:${colorOf(m.sourceId)}"></span> ${esc(ctx.srcName(m.sourceId) || '(none)')}` },
                 { key: 'dir', label: 'Direction', value: m => m.dir === 'in' ? 'In' : 'Out', filter: true, render: m => m.dir === 'in' ? badge('In', 'green') : badge('Out', 'amber') },
                 { key: 'kind', label: 'Type', filter: true },
@@ -68,11 +71,12 @@ export function render(ctx, body) {
     }
     function transfer() {
         formModal({
-            title: 'Transfer between payment sources', size: 'md', values: { date: ctx.today },
+            title: 'Transfer between payment sources', size: 'md', values: { date: ctx.today, projectId: ctx.projectId || ctx.defaultProject() },
             fields: [
                 { key: 'fromId', label: 'From', type: 'select', required: true, options: ctx.srcOptions(), span: 1 },
                 { key: 'toId', label: 'To', type: 'select', required: true, options: ctx.srcOptions(), span: 1 },
                 { key: 'date', label: 'Date', type: 'date', required: true, span: 1 },
+                { key: 'projectId', label: 'Project', type: 'select', required: true, options: ctx.projOptions(), span: 1 },
                 { key: 'amount', label: `Amount (${ctx.CFG.baseCurrency})`, type: 'money', required: true, min: 0, span: 1 },
                 { key: 'note', label: 'Note', span: 2, placeholder: 'e.g. Top-up of the petty cash, owner paid from personal wallet' }
             ],

@@ -296,7 +296,7 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 .card-head h3 { font-size: 15px; font-weight: 800; } .card-head h3 + p { margin: 3px 0 0; }
 .ok { color: var(--green); } .b { font-weight: 700; }
 .bg-fbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 12px 16px; }
-.bg-fbar select { width: auto; padding: 7px 10px; font-size: 13px; }
+.bg-fbar select { width: auto; padding: 7px 32px 7px 10px; font-size: 13px; }
 .bg-chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .bg-chip { border: 1px solid var(--border-strong); background: var(--surface); color: var(--text-2); border-radius: 999px; padding: 6px 12px; font: 600 12.5px var(--font); cursor: pointer; transition: background .2s, border-color .2s; }
 .bg-chip:hover { border-color: var(--primary); } .bg-chip.on { background: var(--primary-50); border-color: var(--primary); color: var(--primary-d); }

@@ -8,7 +8,7 @@ import { r, onValue, runTransaction } from '../../core/firebase.js';
 import { normName } from '../../core/util.js';
 import { r3, payList } from './calc.js';
 
-export const INV_DEFAULTS = { on: true, accountId: 'acc_5200', costCentreId: '', startDate: '', methodMap: {}, defaultSourceId: '' };
+export const INV_DEFAULTS = { on: true, accountId: 'acc_5200', projectId: '', costCentreId: '', startDate: '', methodMap: {}, defaultSourceId: '' };
 export const invCfg = (ctx) => ({ ...INV_DEFAULTS, ...(ctx.CFG.invSync || {}), methodMap: { ...((ctx.CFG.invSync || {}).methodMap || {}) } });
 export const methodKey = (m) => normName(m || 'No method').replace(/[.#$/[\]]/g, '_') || 'no method';
 
@@ -82,7 +82,7 @@ export function startInvSync(ctx, onStatus) {
                 const acc = ctx.D.accounts.some(a => a.id === cfg.accountId) ? cfg.accountId : (ctx.D.accounts.find(a => a.type === 'expense' && ctx.tools.isLeaf(a.id) && !a.system) || {}).id;
                 add.forEach(({ x, want }) => {
                     const y = want.date.slice(0, 4);
-                    u[`expenses/inv_${x.id}`] = { ...want, number: `${ctx.CFG.expensePrefix}-${y}-${String(++startAt[y]).padStart(4, '0')}`, accountId: acc, costCentreId: cfg.costCentreId || '', vendorId: '',
+                    u[`expenses/inv_${x.id}`] = { ...want, projectId: cfg.projectId || ctx.defaultProject(), number: `${ctx.CFG.expensePrefix}-${y}-${String(++startAt[y]).padStart(4, '0')}`, accountId: acc, costCentreId: cfg.costCentreId || '', vendorId: '',
                         description: String(x.description || x.notes || 'Lab Inventory invoice').slice(0, 300), notes: 'Added automatically from Lab Inventory', createdAt: now, createdBy: 'Lab Inventory link', updatedAt: now, updatedBy: 'Lab Inventory link' };
                 });
                 upd.forEach(({ e, want }) => { SYNC_KEYS.forEach(k => { u[`expenses/${e.id}/${k}`] = want[k]; }); u[`expenses/${e.id}/updatedAt`] = now; u[`expenses/${e.id}/updatedBy`] = 'Lab Inventory link'; });

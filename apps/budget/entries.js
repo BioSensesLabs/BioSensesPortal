@@ -47,6 +47,7 @@ export function render(ctx, body, tab) {
             { key: 'number', label: 'No.', render: e => `<b>${esc(e.number || '—')}</b>${e.invRef ? (e.invMissing ? ` ${badge('Deleted in Inventory', 'red')}` : `<div class="small muted">from Lab Inventory</div>`) : ''}${e.recurringId ? `<div class="small muted">recurring</div>` : ''}` },
             { key: 'date', label: 'Date', filter: 'range' },
             { key: 'account', label: 'Category', value: e => ctx.tools.label(e.accountId), filter: true, filterValue: e => (ctx.tools.topOf(e.accountId) || {}).name || '', filterLabel: 'All categories', render: e => `${esc((ctx.tools.byId.get(e.accountId) || {}).name || '(deleted)')}<div class="muted small">${esc(((ctx.tools.topOf(e.accountId) || {}).id !== e.accountId ? (ctx.tools.topOf(e.accountId) || {}).name : '') || '')}</div>` },
+            { key: 'project', label: 'Project', value: e => ctx.projName(ctx.projOf(e)), filter: true, filterLabel: 'All projects' },
             { key: 'cc', label: 'Cost centre', value: e => ctx.ccName(e.costCentreId), filter: true },
             { key: 'party', label: isExp ? 'Vendor / description' : 'Customer / description', value: e => e[K.partyKey] || '', searchValue: e => `${e[K.partyKey] || ''} ${e.description || ''} ${e.reference || ''}`, render: e => `${esc(e[K.partyKey] || '—')}${e.description ? `<div class="muted small">${esc(e.description)}</div>` : ''}${e.reference ? `<div class="muted small">Ref ${esc(e.reference)}</div>` : ''}` },
             { key: 'net', label: 'Net', type: 'money', value: e => T(e).netBase, sum: true, sumRender: amt, render: e => amt(T(e).netBase) },
@@ -84,6 +85,7 @@ export function render(ctx, body, tab) {
     const BASE_FIELDS = (keep) => [
         { key: 'date', label: 'Date', type: 'date', required: true, span: 1 },
         { key: 'accountId', label: 'Category (account)', type: 'select', required: true, options: ctx.accOptions(K.accType, keep.accountId), span: 1 },
+        { key: 'projectId', label: 'Project', type: 'select', required: true, options: ctx.projOptions(keep.projectId), span: 1 },
         { key: 'costCentreId', label: 'Cost centre', type: 'select', placeholder: '— None —', options: ctx.ccOptions(keep.costCentreId), span: 1 },
         { key: K.partyKey, label: K.party, type: 'datalist', options: () => [...new Set([...ctx.partyOptions(K.partyKind).map(p => p.name), ...(isExp ? invSuppliers : [])])].sort(byText).map(n => ({ value: n, label: n })), span: 2, placeholder: 'Type or choose…' },
         { key: 'reference', label: isExp ? 'Invoice / reference no.' : 'Invoice / receipt no.', span: 1 },
@@ -100,7 +102,7 @@ export function render(ctx, body, tab) {
         const src = e || copyFrom || {};
         const readOnly = !!e && (!ctx.canEdit || ctx.isClosed(e.date));
         if (!e && !ctx.canAdd) return;
-        const v = { date: ctx.today, currency: ctx.CFG.baseCurrency, fxRate: 1, taxRateId: '', ...src };
+        const v = { date: ctx.today, currency: ctx.CFG.baseCurrency, fxRate: 1, taxRateId: '', ...src, projectId: src.projectId || ctx.defaultProject() };
         if (v.tax === undefined) v.tax = '';
         const fromInv = !!(e && e.invRef && !e.invMissing && invCfg(ctx).on);
         const INV_LOCKED = ['date', 'net', 'currency', 'fxRate', 'taxRateId', 'tax', 'dueDate', 'reference', K.partyKey];
@@ -141,7 +143,7 @@ export function render(ctx, body, tab) {
         q('[name=taxRateId]').addEventListener('change', () => { taxTouched = false; recalcTax(); syncFull(); summary(); });
         q('[name=currency]').addEventListener('change', () => { q('[name=fxRate]').value = ctx.curRate(q('[name=currency]').value); summary(); });
         q('[name=fxRate]').addEventListener('input', summary);
-        q('[name=accountId]').addEventListener('change', summary); q('[name=date]').addEventListener('input', summary);
+        q('[name=accountId]').addEventListener('change', summary); q('[name=projectId]').addEventListener('change', summary); q('[name=date]').addEventListener('input', summary);
         const partyIn = q(`[name=${K.partyKey}]`);
         partyIn.addEventListener('change', () => {
             const p = ctx.D.parties.find(x => normName(x.name) === normName(partyIn.value));
@@ -187,8 +189,8 @@ export function render(ctx, body, tab) {
             const cur = q('[name=currency]').value || ctx.CFG.baseCurrency;
             let left = '';
             if (isExp && q('[name=accountId]').value && q('[name=date]').value) {
-                const b = budgetLeft(ctx, q('[name=accountId]').value, q('[name=date]').value, e && e.id);
-                if (b) { const after = r3(b.left - (ctx.CFG.expenseBasis === 'net' ? net : total) * fx); left = `<span class="muted">Budget left for ${esc((ctx.tools.byId.get(q('[name=accountId]').value) || {}).name || '')} in ${esc(monthLabel(q('[name=date]').value.slice(0, 7)))} after this: <b class="${after < 0 ? 'req' : 'ok'}">${amt(after)}</b></span>`; }
+                const b = budgetLeft(ctx, q('[name=accountId]').value, q('[name=date]').value, e && e.id, q('[name=projectId]').value);
+                if (b) { const after = r3(b.left - (ctx.CFG.expenseBasis === 'net' ? net : total) * fx); left = `<span class="muted">${esc(ctx.projName(q('[name=projectId]').value))} budget left for ${esc((ctx.tools.byId.get(q('[name=accountId]').value) || {}).name || '')} in ${esc(monthLabel(q('[name=date]').value.slice(0, 7)))} after this: <b class="${after < 0 ? 'req' : 'ok'}">${amt(after)}</b></span>`; }
                 else left = '<span class="muted small">No budget planned for this category and month.</span>';
             }
             q('#en-sum').innerHTML = `<span>Net <b>${amt(net)}</b></span><span>Tax <b>${amt(tax)}</b></span><span>Total <b>${amt(total)} ${esc(cur)}</b>${cur !== ctx.CFG.baseCurrency ? ` <span class="muted">= ${amt(total * fx)} ${esc(ctx.CFG.baseCurrency)}</span>` : ''}</span><span>${K.paid} <b>${amt(paid)}</b></span><span>Balance <b class="${bal > 0.0005 ? 'req' : ''}">${amt(bal)}</b></span>${left}`;
@@ -231,7 +233,7 @@ export function render(ctx, body, tab) {
                 const upd = { [`${K.coll}/${id}`]: rec };
                 if (isExp && !e && q('#rep') && q('#rep').checked) {
                     const rid = ctx.newKey('recurring');
-                    upd[`recurring/${rid}`] = { name: d.description || d[K.partyKey] || (ctx.tools.byId.get(d.accountId) || {}).name || 'Recurring expense', accountId: d.accountId, costCentreId: d.costCentreId || '', vendorName: d.vendorName || '', description: d.description || '', net: d.net, taxRateId: d.taxRateId || '', currency: d.currency, everyMonths: 1, day: Number(d.date.slice(8, 10)), startDate: addMonths(d.date, 1), endDate: '', defaultSourceId: (list2[0] || {}).sourceId || '', paused: false, ...ctx.stamp(true) };
+                    upd[`recurring/${rid}`] = { name: d.description || d[K.partyKey] || (ctx.tools.byId.get(d.accountId) || {}).name || 'Recurring expense', projectId: d.projectId, accountId: d.accountId, costCentreId: d.costCentreId || '', vendorName: d.vendorName || '', description: d.description || '', net: d.net, taxRateId: d.taxRateId || '', currency: d.currency, everyMonths: 1, day: Number(d.date.slice(8, 10)), startDate: addMonths(d.date, 1), endDate: '', defaultSourceId: (list2[0] || {}).sourceId || '', paused: false, ...ctx.stamp(true) };
                 }
                 const st = entryTotals(rec).status;
                 await ctx.saveMany(upd, e ? 'Update' : 'Create', `${e ? 'Updated' : 'Added'} ${K.one} ${number} · ${d[K.partyKey] || d.description || ''} · ${amt(total)} ${d.currency} · ${st}${list2.length ? ' from ' + [...new Set(list2.map(p => ctx.srcName(p.sourceId)))].join(', ') : ''}`, number);
@@ -354,7 +356,7 @@ export function render(ctx, body, tab) {
         const ccBy = new Map(ctx.D.costCentres.map(c => [normName(c.name), c]));
         openImport({
             title: `Import ${isExp ? 'expenses' : 'income'}`, templateName: isExp ? 'Budget_expenses' : 'Budget_income',
-            note: `Category = account code or name from Settings. "${K.paidFrom}" = a payment source name; leave it empty for ${K.unpaid}. Amounts in ${ctx.CFG.baseCurrency} unless a currency is given.`,
+            note: `Project = BioSenses, AXIOM… (empty = ${ctx.projName(ctx.defaultProject())}). Category = account code or name from Settings. "${K.paidFrom}" = a payment source name; leave it empty for ${K.unpaid}. Amounts in ${ctx.CFG.baseCurrency} unless a currency is given.`,
             fields: [
                 { key: 'date', label: 'Date', type: 'date', required: true },
                 { key: 'account', label: 'Category', required: true, aliases: ['account', 'category', 'code'] },
@@ -363,7 +365,8 @@ export function render(ctx, body, tab) {
                 { key: 'party', label: K.party, aliases: isExp ? ['vendor', 'supplier', 'paid to'] : ['customer', 'payer', 'client'] },
                 { key: 'description', label: 'Description', aliases: ['details', 'item'] },
                 { key: 'reference', label: 'Reference', aliases: ['invoice', 'invoice no', 'ref'] },
-                { key: 'costCentre', label: 'Cost centre', aliases: ['cost center', 'department', 'project'] },
+                { key: 'project', label: 'Project', aliases: ['project name', 'company'] },
+                { key: 'costCentre', label: 'Cost centre', aliases: ['cost center', 'department'] },
                 { key: 'currency', label: 'Currency' },
                 { key: 'paidFrom', label: K.paidFrom, aliases: ['source', 'paid from', 'bank', 'wallet', 'received into'] },
                 { key: 'paidDate', label: `${K.paid} date`, type: 'date', aliases: ['payment date', 'paid on'] },
@@ -377,6 +380,7 @@ export function render(ctx, body, tab) {
                 if (!(row.net > 0)) return { error: 'Net amount must be more than 0' };
                 if (ctx.isClosed(row.date)) return { error: 'Date is in a closed month' };
                 if (row.paidFrom && !srcBy.get(normName(row.paidFrom))) return { error: `No payment source "${row.paidFrom}"` };
+                if (row.project && !ctx.D.projects.some(p => normName(p.name) === normName(row.project))) return { error: `No project "${row.project}"` };
                 if (row.costCentre && !ccBy.get(normName(row.costCentre))) return { warning: `Unknown cost centre "${row.costCentre}" (left empty)` };
                 if (row.currency && !ctx.D.currencies.some(c => c.code === String(row.currency).toUpperCase().trim())) return { error: `Unknown currency ${row.currency}` };
                 return {};
@@ -395,7 +399,7 @@ export function render(ctx, body, tab) {
                     const net = r3(rw.net), tax = r3(rw.tax || 0);
                     const s = rw.paidFrom ? srcBy.get(normName(rw.paidFrom)) : null;
                     const party = ctx.D.parties.find(p => normName(p.name) === normName(rw.party));
-                    upd[`${K.coll}/${ctx.newKey(K.coll)}`] = { number: no, date: rw.date, accountId: a.id, costCentreId: (ccBy.get(normName(rw.costCentre)) || {}).id || '', [K.partyKey]: rw.party || '', [K.partyId]: party ? party.id : '', description: rw.description || '', reference: rw.reference || '',
+                    upd[`${K.coll}/${ctx.newKey(K.coll)}`] = { number: no, date: rw.date, projectId: (ctx.D.projects.find(p => normName(p.name) === normName(rw.project)) || {}).id || ctx.defaultProject(), accountId: a.id, costCentreId: (ccBy.get(normName(rw.costCentre)) || {}).id || '', [K.partyKey]: rw.party || '', [K.partyId]: party ? party.id : '', description: rw.description || '', reference: rw.reference || '',
                         net, tax, taxRate: net ? Math.round(tax / net * 10000) / 100 : 0, taxRateId: '', currency: cur, fxRate: ctx.curRate(cur), dueDate: rw.dueDate || '', notes: 'Imported from Excel', importBatch, importedAt,
                         payments: s ? [{ sourceId: s.id, date: rw.paidDate || rw.date, amount: r3(net + tax), method: rw.method || '', reference: '' }] : [], ...ctx.stamp(true) };
                 });
@@ -449,7 +453,7 @@ export function render(ctx, body, tab) {
             const mapPays = (x, old) => invPays(x).map((p, i) => ({ sourceId: (old && old[i] && old[i].sourceId) || src, date: p.date || x.invoiceDate, amount: r3(p.amount), method: p.method || '', reference: p.reference || '' }));
             pick.forEach(x => {
                 const date = x.invoiceDate || ctx.today, y = date.slice(0, 4);
-                upd[`expenses/${ctx.newKey('expenses')}`] = { number: `${ctx.CFG.expensePrefix}-${y}-${String(++startAt[y]).padStart(4, '0')}`, date, accountId: acc, costCentreId: m.q('#iv-cc').value || '', vendorName: supName(x.supplierId, x.supplierText), vendorId: '',
+                upd[`expenses/${ctx.newKey('expenses')}`] = { number: `${ctx.CFG.expensePrefix}-${y}-${String(++startAt[y]).padStart(4, '0')}`, date, projectId: ctx.defaultProject(), accountId: acc, costCentreId: m.q('#iv-cc').value || '', vendorName: supName(x.supplierId, x.supplierText), vendorId: '',
                     description: x.notes || 'Lab Inventory invoice', reference: x.invoiceNumber || '', net: r3(x.amount), tax: 0, taxRate: 0, taxRateId: '', currency: ctx.CFG.baseCurrency, fxRate: 1, dueDate: x.dueDate || '', invRef: x.id, notes: 'From Lab Inventory', payments: mapPays(x), ...ctx.stamp(true) };
             });
             doUpd.forEach(x => { const ex = imported.get(x.id); upd[`expenses/${ex.id}/net`] = r3(x.amount); upd[`expenses/${ex.id}/payments`] = mapPays(x, payList(ex)); upd[`expenses/${ex.id}/updatedAt`] = Date.now(); });
@@ -469,16 +473,16 @@ export function render(ctx, body, tab) {
             const no = await ctx.nextNumber('expense', date);
             const tr = (ctx.D.taxRates.find(t => t.id === rc.taxRateId) || {}).rate || 0;
             // fixed key per template and month, so two people opening the app at once cannot create it twice
-            upd[`expenses/rec_${rc.id}_${ym.replace('-', '')}`] = { number: no, date, accountId: rc.accountId, costCentreId: rc.costCentreId || '', vendorName: rc.vendorName || '', vendorId: '', description: rc.description || rc.name, reference: '', net: r3(rc.net), taxRate: tr, tax: r3(rc.net * tr / 100), taxRateId: rc.taxRateId || '', currency: rc.currency || ctx.CFG.baseCurrency, fxRate: ctx.curRate(rc.currency || ctx.CFG.baseCurrency), dueDate: date, recurringId: rc.id, recurringYm: ym, notes: `Recurring: ${rc.name}`, payments: [], ...ctx.stamp(true) };
+            upd[`expenses/rec_${rc.id}_${ym.replace('-', '')}`] = { number: no, date, projectId: ctx.projOf(rc), accountId: rc.accountId, costCentreId: rc.costCentreId || '', vendorName: rc.vendorName || '', vendorId: '', description: rc.description || rc.name, reference: '', net: r3(rc.net), taxRate: tr, tax: r3(rc.net * tr / 100), taxRateId: rc.taxRateId || '', currency: rc.currency || ctx.CFG.baseCurrency, fxRate: ctx.curRate(rc.currency || ctx.CFG.baseCurrency), dueDate: date, recurringId: rc.id, recurringYm: ym, notes: `Recurring: ${rc.name}`, payments: [], ...ctx.stamp(true) };
         }
         await ctx.saveMany(upd, 'Create', `Created ${due.length} recurring expense(s) for ${[...new Set(due.map(d => monthLabel(d.ym)))].join(', ')}`);
         toast(`${due.length} recurring expense(s) added as ${K.unpaid}.`, 'info', 5000);
     }
     function recurringList() {
         const draw = () => `<p class="muted">Each template creates an ${K.unpaid} expense on its day every month (or every few months). Open the expense to record the payment.</p>
-            <div class="dt-scroll"><table class="table"><thead><tr><th>Name</th><th>Category</th><th class="num">Net</th><th>Every</th><th>From – to</th><th>Default source</th><th>Status</th><th class="col-actions"></th></tr></thead><tbody>
-            ${ctx.D.recurring.sort((a, b) => byText(a.name, b.name)).map(x => `<tr><td><b>${esc(x.name)}</b><div class="muted small">${esc(x.vendorName || '')}</div></td><td>${esc((ctx.tools.byId.get(x.accountId) || {}).name || '')}</td><td class="num">${amt(x.net)} ${esc(x.currency || '')}</td><td>${Number(x.everyMonths) > 1 ? `${esc(x.everyMonths)} months` : 'Month'} · day ${esc(x.day)}</td><td>${esc(x.startDate || '')} – ${esc(x.endDate || 'no end')}</td><td>${esc(ctx.srcName(x.defaultSourceId))}</td><td>${x.paused ? badge('Paused', 'gray') : badge('Active', 'green')}</td>
-                <td class="col-actions">${ctx.canEdit ? `<button class="icon-btn" data-rc-edit="${esc(x.id)}" title="Edit">✎</button>` : ''}${ctx.canDel ? `<button class="icon-btn danger" data-rc-del="${esc(x.id)}" title="Delete">🗑</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="empty-row">No recurring expenses yet. Tick "Repeat every month" when adding an expense, or add one here.</td></tr>'}
+            <div class="dt-scroll"><table class="table"><thead><tr><th>Name</th><th>Project</th><th>Category</th><th class="num">Net</th><th>Every</th><th>From – to</th><th>Default source</th><th>Status</th><th class="col-actions"></th></tr></thead><tbody>
+            ${ctx.D.recurring.sort((a, b) => byText(a.name, b.name)).map(x => `<tr><td><b>${esc(x.name)}</b><div class="muted small">${esc(x.vendorName || '')}</div></td><td>${esc(ctx.projName(ctx.projOf(x)))}</td><td>${esc((ctx.tools.byId.get(x.accountId) || {}).name || '')}</td><td class="num">${amt(x.net)} ${esc(x.currency || '')}</td><td>${Number(x.everyMonths) > 1 ? `${esc(x.everyMonths)} months` : 'Month'} · day ${esc(x.day)}</td><td>${esc(x.startDate || '')} – ${esc(x.endDate || 'no end')}</td><td>${esc(ctx.srcName(x.defaultSourceId))}</td><td>${x.paused ? badge('Paused', 'gray') : badge('Active', 'green')}</td>
+                <td class="col-actions">${ctx.canEdit ? `<button class="icon-btn" data-rc-edit="${esc(x.id)}" title="Edit">✎</button>` : ''}${ctx.canDel ? `<button class="icon-btn danger" data-rc-del="${esc(x.id)}" title="Delete">🗑</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="empty-row">No recurring expenses yet. Tick "Repeat every month" when adding an expense, or add one here.</td></tr>'}
             </tbody></table></div>`;
         const m = modal({ title: 'Recurring expenses', size: 'xl', body: `<div id="rc-body">${draw()}</div>`, footer: `${ctx.canAdd ? '<button class="btn btn-ghost" data-rc-run>Create what is due now</button><button class="btn btn-primary" data-rc-add>+ Recurring expense</button>' : ''}<button class="btn btn-ghost" data-close>Close</button>` });
         const redraw = () => { m.q('#rc-body').innerHTML = draw(); };
@@ -493,10 +497,11 @@ export function render(ctx, body, tab) {
     function editRecurring(x, after) {
         formModal({
             title: x ? `Edit ${x.name}` : 'New recurring expense', size: 'md',
-            values: x ? { ...x } : { everyMonths: 1, day: 1, startDate: ctx.today, currency: ctx.CFG.baseCurrency, paused: false },
+            values: x ? { ...x, projectId: ctx.projOf(x) } : { everyMonths: 1, day: 1, startDate: ctx.today, currency: ctx.CFG.baseCurrency, paused: false, projectId: ctx.defaultProject() },
             fields: [
                 { key: 'name', label: 'Name', required: true, span: 2, placeholder: 'e.g. Lab rent' },
                 { key: 'accountId', label: 'Category', type: 'select', required: true, options: ctx.accOptions('expense', x && x.accountId), span: 1 },
+                { key: 'projectId', label: 'Project', type: 'select', required: true, options: ctx.projOptions(x && x.projectId), span: 1 },
                 { key: 'vendorName', label: 'Vendor', span: 1 }, { key: 'costCentreId', label: 'Cost centre', type: 'select', placeholder: '— None —', options: ctx.ccOptions(), span: 1 },
                 { key: 'net', label: 'Net amount', type: 'money', required: true, min: 0, span: 1 },
                 { key: 'currency', label: 'Currency', type: 'select', options: ctx.curOptions(), span: 1 }, { key: 'taxRateId', label: 'Tax rate', type: 'select', placeholder: 'No tax', options: ctx.taxOptions(), span: 1 },

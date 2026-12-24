@@ -9,12 +9,15 @@ const ALL = '*', GENERAL = '_';
 
 export function render(ctx, body) {
     let year = ctx.planYear, cc = GENERAL, vid = null, dirty = {}; // dirty: { acc: [12] }
-    const versions = () => Object.entries(ctx.D.budgets[year] || {}).filter(([, v]) => v && v.name).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
-    const pickVersion = () => { const vs = versions(); if (!vs.some(v => v.id === vid)) vid = ctx.D.budgetActive[year] && vs.some(v => v.id === ctx.D.budgetActive[year]) ? ctx.D.budgetActive[year] : (vs[0] || {}).id || null; };
+    let prj = ctx.projectId || ctx.defaultProject();   // every budget belongs to one project
+    const active = () => ctx.activeVid(year, prj);
+    const versions = () => ctx.versionsOf(year, prj);
+    const pickVersion = () => { const vs = versions(); if (!vs.some(v => v.id === vid)) vid = active() && vs.some(v => v.id === active()) ? active() : (vs[0] || {}).id || null; };
     const ver = () => vid ? (ctx.D.budgets[year] || {})[vid] : null;
     const locked = () => !ver() || ver().status === 'approved' || cc === ALL || !ctx.canEdit;
     const val = (acc, i) => dirty[acc] ? dirty[acc][i] : ((budgetLines(ver(), cc === ALL ? '' : cc)[acc] || zeros())[i] || 0);
-    const depRow = () => cc === ALL ? depByMonth(ctx.D.assets, year) : cc === GENERAL ? depByMonth(ctx.D.assets.filter(a => !a.costCentreId), year) : depByMonth(ctx.D.assets, year, cc);
+    const pAssets = () => ctx.DP(prj).assets;
+    const depRow = () => cc === ALL ? depByMonth(pAssets(), year) : cc === GENERAL ? depByMonth(pAssets().filter(a => !a.costCentreId), year) : depByMonth(pAssets(), year, cc);
 
     function rows(type) {
         const has = budgetLines(ver(), '');
@@ -45,9 +48,10 @@ export function render(ctx, body) {
         const lyRev = sum(Object.values(ly.rev).map(sum)), lyExp = sum(Object.values(ly.exp).map(sum));
         body.innerHTML = `
             <div class="card bg-fbar">
+                <span class="muted small b">Project</span><select data-prj>${ctx.projOptions(prj).map(o => `<option value="${esc(o.value)}" ${o.value === prj ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
                 <span class="muted small b">Year</span><select data-year>${years.map(y => `<option ${y === year ? 'selected' : ''}>${y}</option>`).join('')}</select>
                 <span class="muted small b">Version</span>
-                <div class="bg-chips">${vs.map(x => `<button class="bg-chip ${x.id === vid ? 'on' : ''}" data-ver="${esc(x.id)}">${esc(x.name)}${x.status === 'approved' ? ' ✓' : ''}${ctx.D.budgetActive[year] === x.id ? ' ★' : ''}</button>`).join('')}${ctx.canAdd ? '<button class="bg-chip" data-newver>+ New version</button>' : ''}</div>
+                <div class="bg-chips">${vs.map(x => `<button class="bg-chip ${x.id === vid ? 'on' : ''}" data-ver="${esc(x.id)}">${esc(x.name)}${x.status === 'approved' ? ' ✓' : ''}${active() === x.id ? ' ★' : ''}</button>`).join('')}${ctx.canAdd ? '<button class="bg-chip" data-newver>+ New version</button>' : ''}</div>
                 <select data-cc><option value="${GENERAL}" ${cc === GENERAL ? 'selected' : ''}>Company-wide (no cost centre)</option>${ctx.ccOptions().map(o => `<option value="${esc(o.value)}" ${cc === o.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}<option value="${ALL}" ${cc === ALL ? 'selected' : ''}>All cost centres added up (view)</option></select>
                 <span style="flex:1"></span>
                 ${v && ctx.canEdit ? `<button class="btn btn-soft btn-sm" data-vmenu>Version…</button>` : ''}
@@ -55,10 +59,10 @@ export function render(ctx, body) {
                 ${v ? '<button class="btn btn-soft btn-sm" data-exp>Excel</button>' : ''}
                 ${v && !lk ? `<button class="btn btn-primary btn-sm" data-save ${Object.keys(dirty).length ? '' : 'disabled'}>Save plan${Object.keys(dirty).length ? ` (${Object.keys(dirty).length})` : ''}</button>` : ''}
             </div>
-            ${!v ? `<div class="card empty"><div class="empty-icon">🗂️</div><p>No budget for ${year} yet.</p>${ctx.canAdd ? '<button class="btn btn-primary" data-newver>Create the ' + year + ' budget</button>' : ''}</div>` : `
-            ${v.status === 'approved' ? `<div class="notice notice-info">This version is <b>approved</b> and locked${ctx.D.budgetActive[year] === vid ? ' — it is the budget used in Budget vs actual (★)' : ''}. To change it, use Version… → Back to draft, or create a revised version.</div>` : ''}
-            ${ctx.D.budgetActive[year] !== vid ? `<div class="notice">Budget vs actual uses ${ctx.D.budgetActive[year] && (ctx.D.budgets[year] || {})[ctx.D.budgetActive[year]] ? `"${esc(ctx.D.budgets[year][ctx.D.budgetActive[year]].name)}"` : 'no version yet'}. ${ctx.canEdit ? 'Use Version… → "Use for budget vs actual" to switch.' : ''}</div>` : ''}
-            <div class="card"><div class="card-head"><div><h3>Budget plan ${year} · ${esc(v.name)} · ${esc(ctx.CFG.baseCurrency)}</h3><p class="muted small">${lk ? 'View only.' : 'Type in any cell (Tab moves to the next month). Totals update as you type; nothing is stored until you press Save plan.'} Depreciation comes from Fixed assets automatically. Last year = actual ${year - 1}.</p></div></div>
+            ${!v ? `<div class="card empty"><div class="empty-icon">🗂️</div><p>No ${esc(ctx.projName(prj))} budget for ${year} yet.</p>${ctx.canAdd ? `<button class="btn btn-primary" data-newver>Create the ${esc(ctx.projName(prj))} ${year} budget</button>` : ''}</div>` : `
+            ${v.status === 'approved' ? `<div class="notice notice-info">This version is <b>approved</b> and locked${active() === vid ? ' — it is the budget used in Budget vs actual (★)' : ''}. To change it, use Version… → Back to draft, or create a revised version.</div>` : ''}
+            ${active() !== vid ? `<div class="notice">${esc(ctx.projName(prj))} budget vs actual uses ${active() ? `"${esc(ctx.D.budgets[year][active()].name)}"` : 'no version yet'}. ${ctx.canEdit ? 'Use Version… → "Use for budget vs actual" to switch.' : ''}</div>` : ''}
+            <div class="card"><div class="card-head"><div><h3>${esc(ctx.projName(prj))} · budget plan ${year} · ${esc(v.name)} · ${esc(ctx.CFG.baseCurrency)}</h3><p class="muted small">${lk ? 'View only.' : 'Type in any cell (Tab moves to the next month). Totals update as you type; nothing is stored until you press Save plan.'} Depreciation comes from Fixed assets automatically. Last year = actual ${year - 1}.</p></div></div>
             <div class="dt-scroll"><table class="table bg-grid"><thead><tr><th style="width:56px">Code</th><th>Account</th>${MONTHS.map(m => `<th class="num">${m}</th>`).join('')}<th class="num">Year</th><th class="num">Last year</th><th class="num">vs LY</th></tr></thead><tbody>
                 <tr class="bg-sec"><td colspan="17">REVENUE</td></tr>
                 ${revRows.map(line).join('')}
@@ -72,9 +76,10 @@ export function render(ctx, body) {
         wire();
     }
     function lastYearSafe() {
-        // "Company-wide" compares with entries that have no cost centre
-        if (cc === GENERAL) { const D = { ...ctx.D, income: ctx.D.income.filter(e => !e.costCentreId), expenses: ctx.D.expenses.filter(e => !e.costCentreId), assets: ctx.D.assets.filter(a => !a.costCentreId) }; return actuals(D, ctx.CFG, year - 1, ''); }
-        return actuals(ctx.D, ctx.CFG, year - 1, cc === ALL ? '' : cc);
+        // "Company-wide" compares with entries that have no cost centre; always within this project
+        const P = ctx.DP(prj);
+        if (cc === GENERAL) { const D = { ...P, income: P.income.filter(e => !e.costCentreId), expenses: P.expenses.filter(e => !e.costCentreId), assets: P.assets.filter(a => !a.costCentreId) }; return actuals(D, ctx.CFG, year - 1, ''); }
+        return actuals(P, ctx.CFG, year - 1, cc === ALL ? '' : cc);
     }
     const leafSumLy = (ly, a) => { const out = zeros(); ctx.tools.descendants(a.id).forEach(k => [ly.rev[k], ly.exp[k]].forEach(arr => (arr || []).forEach((v, i) => { out[i] += v; }))); return out; };
     const childSum = (id) => { const ids = [...ctx.tools.descendants(id)].filter(k => ctx.tools.isLeaf(k) && k !== DEP_ACCOUNT); return MONTHS.map((_, i) => sum(ids.map(k => val(k, i)))); };
@@ -82,6 +87,7 @@ export function render(ctx, body) {
 
     function wire() {
         const q = (s) => body.querySelector(s);
+        const pj = q('[data-prj]'); if (pj) pj.addEventListener('change', async () => { if (await leave()) { prj = pj.value; vid = null; dirty = {}; } draw(); });
         const y = q('[data-year]'); if (y) y.addEventListener('change', async () => { if (await leave()) { year = ctx.planYear = Number(y.value); vid = null; dirty = {}; } draw(); });
         body.querySelectorAll('[data-ver]').forEach(b => b.addEventListener('click', async () => { if (await leave()) { vid = b.dataset.ver; dirty = {}; } draw(); }));
         const c = q('[data-cc]'); if (c) c.addEventListener('change', async () => { if (await leave()) { cc = c.value; dirty = {}; } draw(); });
@@ -170,7 +176,7 @@ export function render(ctx, body) {
         formModal({
             title: `Copy ${year - 1} into this plan`, size: 'sm', values: { from: 'actual', pct: 5 },
             fields: [
-                { key: 'from', label: 'Copy from', type: 'select', required: true, span: 3, options: [{ value: 'actual', label: `Actual ${year - 1} (what really happened)` }, ...Object.entries(ctx.D.budgets[year - 1] || {}).filter(([, v]) => v && v.name).map(([id, v]) => ({ value: id, label: `Budget ${year - 1} · ${v.name}` }))] },
+                { key: 'from', label: 'Copy from', type: 'select', required: true, span: 3, options: [{ value: 'actual', label: `Actual ${year - 1} (what really happened)` }, ...ctx.versionsOf(year - 1, prj).map(v => ({ value: v.id, label: `Budget ${year - 1} · ${v.name}` }))] },
                 { key: 'pct', label: 'Change %', type: 'number', span: 1, help: 'e.g. 5 = +5%, -10 = −10%' },
                 { key: 'what', label: 'Rows', type: 'select', span: 2, options: [{ value: 'all', label: 'Revenue and expenses' }, { value: 'revenue', label: 'Revenue only' }, { value: 'expense', label: 'Expenses only' }], default: 'all' }
             ],
@@ -194,7 +200,7 @@ export function render(ctx, body) {
     function newVersion() {
         const vs = versions();
         formModal({
-            title: `New budget version · ${year}`, size: 'sm', values: { name: vs.length ? `Revised ${vs.length}` : 'Original', start: vs.length ? (vid || '') : 'blank' },
+            title: `New ${ctx.projName(prj)} budget version · ${year}`, size: 'sm', values: { name: vs.length ? `Revised ${vs.length}` : 'Original', start: vs.length ? (vid || '') : 'blank' },
             fields: [
                 { key: 'name', label: 'Name', required: true, span: 3 },
                 { key: 'start', label: 'Start from', type: 'select', required: true, span: 3, options: [{ value: 'blank', label: 'Empty plan' }, ...vs.map(x => ({ value: x.id, label: `Copy of "${x.name}"` }))] },
@@ -204,9 +210,9 @@ export function render(ctx, body) {
                 if (vs.some(x => x.name.toLowerCase() === d.name.toLowerCase())) return 'A version with this name already exists.';
                 const id = ctx.newKey(`budgets/${year}`);
                 const lines = d.start !== 'blank' ? JSON.parse(JSON.stringify(((ctx.D.budgets[year] || {})[d.start] || {}).lines || {})) : {};
-                const upd = { [`budgets/${year}/${id}`]: { name: d.name, note: d.note || '', status: 'draft', lines, ...ctx.stamp(true) } };
-                if (!ctx.D.budgetActive[year]) upd[`budgetActive/${year}`] = id;
-                await ctx.saveMany(upd, 'Create', `Created budget ${year} version "${d.name}"`, `${year} ${d.name}`);
+                const upd = { [`budgets/${year}/${id}`]: { name: d.name, note: d.note || '', status: 'draft', projectId: prj, lines, ...ctx.stamp(true) } };
+                if (!active()) upd[`budgetActive/${year}/${prj}`] = id;
+                await ctx.saveMany(upd, 'Create', `Created ${ctx.projName(prj)} budget ${year} version "${d.name}"`, `${year} ${d.name}`);
                 vid = id; dirty = {}; setTimeout(draw, 30);
             }
         });
@@ -214,7 +220,7 @@ export function render(ctx, body) {
     function versionMenu() {
         const v = ver();
         formModal({
-            title: `Version · ${v.name}`, size: 'sm', values: { name: v.name, note: v.note || '', status: v.status || 'draft', active: ctx.D.budgetActive[year] === vid },
+            title: `Version · ${v.name}`, size: 'sm', values: { name: v.name, note: v.note || '', status: v.status || 'draft', active: active() === vid },
             fields: [
                 { key: 'name', label: 'Name', required: true, span: 3 },
                 { key: 'status', label: 'Status', type: 'select', required: true, span: 3, options: [{ value: 'draft', label: 'Draft (can be edited)' }, { value: 'approved', label: 'Approved (locked)' }] },
@@ -227,13 +233,13 @@ export function render(ctx, body) {
                 if (d.del) {
                     if (!await confirmBox(`Delete the budget version "${v.name}" (${year})?`)) return 'Not deleted.';
                     const upd = { [`budgets/${year}/${vid}`]: null };
-                    if (ctx.D.budgetActive[year] === vid) upd[`budgetActive/${year}`] = versions().find(x => x.id !== vid) ? versions().find(x => x.id !== vid).id : null;
+                    if (active() === vid) upd[`budgetActive/${year}/${prj}`] = versions().find(x => x.id !== vid) ? versions().find(x => x.id !== vid).id : null;
                     await ctx.saveMany(upd, 'Delete', `Deleted budget ${year} version "${v.name}"`, `${year} ${v.name}`);
                     vid = null; dirty = {}; setTimeout(draw, 30); return;
                 }
                 const upd = { [`budgets/${year}/${vid}/name`]: d.name, [`budgets/${year}/${vid}/note`]: d.note || '', [`budgets/${year}/${vid}/status`]: d.status, [`budgets/${year}/${vid}/updatedAt`]: Date.now() };
                 if (d.status === 'approved' && v.status !== 'approved') { upd[`budgets/${year}/${vid}/approvedAt`] = Date.now(); }
-                if (d.active) upd[`budgetActive/${year}`] = vid;
+                if (d.active) upd[`budgetActive/${year}/${prj}`] = vid;
                 await ctx.saveMany(upd, 'Update', `Budget ${year} "${d.name}": ${d.status}${d.active ? ', used for budget vs actual' : ''}`, `${year} ${d.name}`);
                 setTimeout(draw, 30);
             }
@@ -246,7 +252,7 @@ export function render(ctx, body) {
         const dep = depRow(); aoa.push([(ctx.tools.byId.get(DEP_ACCOUNT) || {}).code || '', 'Depreciation (from fixed assets)', 'expense', ...dep, r3(sum(dep))]);
         const ws = XLSX.utils.aoa_to_sheet(aoa); const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, `Budget ${year}`);
         const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
-        downloadBlob(new Blob([out], { type: 'application/octet-stream' }), `${safeFileName(`Budget_${year}_${v.name}_${cc === GENERAL ? 'Company' : cc === ALL ? 'All' : ctx.ccName(cc)}`)}.xlsx`);
+        downloadBlob(new Blob([out], { type: 'application/octet-stream' }), `${safeFileName(`Budget_${ctx.projName(prj)}_${year}_${v.name}_${cc === GENERAL ? 'Company' : cc === ALL ? 'All' : ctx.ccName(cc)}`)}.xlsx`);
     }
     function importXlsx() {
         const byCode = new Map(ctx.D.accounts.filter(a => a.code).map(a => [String(a.code), a]));

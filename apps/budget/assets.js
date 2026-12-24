@@ -31,6 +31,7 @@ export function render(ctx, body) {
             { key: 'code', label: 'Code', render: a => `<b>${esc(a.code || '')}</b>` },
             { key: 'name', label: 'Asset', render: a => `<b>${esc(a.name)}</b>${a.serial ? `<div class="muted small">S/N ${esc(a.serial)}</div>` : ''}`, searchValue: a => `${a.name} ${a.serial || ''} ${a.supplier || ''} ${a.location || ''}` },
             { key: 'cat', label: 'Category', value: a => catName(a.categoryId), filter: true },
+            { key: 'project', label: 'Project', value: a => ctx.projName(ctx.projOf(a)), filter: true, filterLabel: 'All projects' },
             { key: 'cc', label: 'Cost centre', value: a => ctx.ccName(a.costCentreId), filter: true },
             { key: 'inUseDate', label: 'In use from' },
             { key: 'cost', label: 'Cost', type: 'money', value: a => r3(a.cost), sum: true, sumRender: amt, render: a => amt(a.cost) },
@@ -55,7 +56,7 @@ export function render(ctx, body) {
     }
     function edit(a) {
         const lockFin = !!(a && ctx.isClosed(a.inUseDate));
-        const v = a ? { ...a, lifeYears: a.lifeMonths / 12 } : { code: nextCode(), purchaseDate: ctx.today, inUseDate: ctx.today, salvage: 0, method: 'straight' };
+        const v = a ? { ...a, lifeYears: a.lifeMonths / 12, projectId: ctx.projOf(a) } : { code: nextCode(), purchaseDate: ctx.today, inUseDate: ctx.today, salvage: 0, method: 'straight', projectId: ctx.defaultProject() };
         const fin = (f) => ({ ...f, readonly: lockFin });
         formModal({
             title: a ? `Edit ${a.code} · ${a.name}` : 'Add fixed asset', size: 'lg', values: v,
@@ -64,6 +65,7 @@ export function render(ctx, body) {
                 { key: 'code', label: 'Code', required: true, span: 1 },
                 { key: 'name', label: 'Asset', required: true, span: 2 },
                 fin({ key: 'categoryId', label: 'Category', type: 'select', required: true, options: ctx.D.assetCats.map(c => ({ value: c.id, label: c.name })), span: 1 }),
+                { key: 'projectId', label: 'Project', type: 'select', required: true, options: ctx.projOptions(v.projectId), span: 1 },
                 { key: 'costCentreId', label: 'Cost centre', type: 'select', placeholder: '— None —', options: ctx.ccOptions(v.costCentreId), span: 1 },
                 { key: 'location', label: 'Location', span: 1 },
                 fin({ key: 'purchaseDate', label: 'Purchase date', type: 'date', span: 1 }),

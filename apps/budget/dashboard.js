@@ -2,28 +2,32 @@
 // payments by source and automatic checks.
 import { esc } from '../../core/util.js';
 import { statCards } from '../../core/ui.js';
-import { actuals, budgetLines, periodMonths, sliceSum, rollup, MONTHS, sum, r3, zeros, entryTotals, movements, sourceBalances, assetState, depByMonth, DEP_ACCOUNT } from './calc.js';
+import { actuals, periodMonths, sliceSum, rollup, MONTHS, sum, r3, zeros, entryTotals, movements, sourceBalances, assetState, depByMonth, DEP_ACCOUNT } from './calc.js';
 import { barChart, donut, PALETTE } from './charts.js';
 import { periodBar, wirePeriod, periodText, periodDates, amt, amt0, monthLabel } from './index.js';
 
 export function render(ctx, body) {
     function draw() {
         const y = ctx.period.year, months = periodMonths(ctx.period, ctx.today), tl = ctx.tools, cc = ctx.ccId;
-        const A = actuals(ctx.D, ctx.CFG, y, cc), L = actuals(ctx.D, ctx.CFG, y - 1, cc);
-        const vid = ctx.D.budgetActive[y], ver = vid && (ctx.D.budgets[y] || {})[vid];
-        const B = budgetLines(ver, cc);
-        B[DEP_ACCOUNT] = depByMonth(cc ? ctx.D.assets.filter(a => a.costCentreId === cc) : ctx.D.assets, y);
+        const D = ctx.DP();   // through the Project filter
+        const A = actuals(D, ctx.CFG, y, cc), L = actuals(D, ctx.CFG, y - 1, cc);
+        const prjs = ctx.projectId ? [ctx.projectId] : ctx.D.projects.map(p => p.id);
+        const vers = prjs.map(p => { const id = ctx.activeVid(y, p); return id ? { p, ...ctx.D.budgets[y][id] } : null; }).filter(Boolean);
+        const ver = vers.length ? { name: vers.map(v => ctx.projectId ? v.name : `${ctx.projName(v.p)}: ${v.name}`).join(' + ') } : null;
+        const B = ctx.budgetFor(y, cc);
+        B[DEP_ACCOUNT] = depByMonth(cc ? D.assets.filter(a => a.costCentreId === cc) : D.assets, y);
         const tot = (m, type) => { const out = zeros(); Object.entries(m).forEach(([k, arr]) => { const a = tl.byId.get(k); if (!type || (a ? a.type === type : true)) arr.forEach((x, i) => { out[i] += x; }); }); return out; };
         const rev = tot(A.rev), exp = tot(A.exp), bRev = tot(Object.fromEntries(Object.entries(B).filter(([k]) => (tl.byId.get(k) || {}).type === 'revenue'))), bExp = tot(Object.fromEntries(Object.entries(B).filter(([k]) => (tl.byId.get(k) || {}).type === 'expense')));
         const R = sliceSum(rev, months), E = sliceSum(exp, months), N = r3(R - E), BR = sliceSum(bRev, months), BE = sliceSum(bExp, months);
         const lyR = sliceSum(tot(L.rev), months), lyE = sliceSum(tot(L.exp), months);
         const dep = sliceSum(A.exp[DEP_ACCOUNT] || zeros(), months);
-        const recs = ctx.D.income.filter(e => !cc || e.costCentreId === cc).map(e => entryTotals(e, ctx.today)).filter(t => t.balance > 0.0005);
-        const pays = ctx.D.expenses.filter(e => !cc || e.costCentreId === cc).map(e => entryTotals(e, ctx.today)).filter(t => t.balance > 0.0005);
+        const recs = D.income.filter(e => !cc || e.costCentreId === cc).map(e => entryTotals(e, ctx.today)).filter(t => t.balance > 0.0005);
+        const pays = D.expenses.filter(e => !cc || e.costCentreId === cc).map(e => entryTotals(e, ctx.today)).filter(t => t.balance > 0.0005);
         const chg = (a, b) => b ? `${a >= b ? '▲' : '▼'} ${Math.abs((a - b) / b * 100).toFixed(1)}% vs ${y - 1}` : `no ${y - 1} data`;
         const [from, to] = periodDates(ctx, months);
-        const moves = movements(ctx.D), bal = sourceBalances(ctx.D.sources.slice().sort((a, b) => a.name.localeCompare(b.name)), moves, from, to);
-        const cash = sum(sourceBalances(ctx.D.sources, moves, '', ctx.today).map(s => s.balance));
+        const allMoves = movements(ctx.D), moves = allMoves.filter(m => !ctx.projectId || (m.projectId || ctx.defaultProject()) === ctx.projectId);
+        const bal = sourceBalances(ctx.D.sources.slice().sort((a, b) => a.name.localeCompare(b.name)), moves, from, to);
+        const cash = sum(sourceBalances(ctx.D.sources, allMoves, '', ctx.today).map(s => s.balance)); // sources are shared by all projects
 
         // where the money goes / comes from (top level of the chart of accounts, or level 2 when there is one top)
         const level = (map, type) => {
@@ -50,10 +54,10 @@ export function render(ctx, body) {
         const odR = recs.filter(t => t.overdue); if (odR.length) att.push(['📥', `${odR.length} receivable${odR.length > 1 ? 's are' : ' is'} overdue (${amt(sum(odR.map(t => t.balanceBase)))} ${esc(ctx.CFG.baseCurrency)})`, 'income']);
         const noSrc = moves.filter(m => !m.sourceId); if (noSrc.length) att.push(['💳', `${noSrc.length} payment${noSrc.length > 1 ? 's have' : ' has'} no payment source`, 'payments']);
         bal.filter(s => s.balance < 0).forEach(s => att.push(['🔻', `${esc(s.name)} balance is negative (${amt(s.balance)})`, 'payments']));
-        if (!ver) att.push(['🗂️', `No budget is set for ${y} yet — create one in Budget plan`, 'plan']);
+        prjs.filter(p => !ctx.activeVid(y, p)).forEach(p => att.push(['🗂️', `No ${esc(ctx.projName(p))} budget is set for ${y} yet — create one in Budget plan`, 'plan']));
         const lastMonth = ctx.today.slice(0, 7) > `${y}-01` ? (() => { const d = new Date(Number(ctx.today.slice(0, 4)), Number(ctx.today.slice(5, 7)) - 2, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; })() : '';
         if (lastMonth && (!ctx.CFG.closedUntil || ctx.CFG.closedUntil < lastMonth)) att.push(['🔓', `${monthLabel(lastMonth)} is not closed yet (Settings → General)`, 'settings']);
-        const ending = ctx.D.assets.filter(a => { const s = assetState(a, `${y}-12`); return !s.disposed && s.endYm && s.endYm.startsWith(String(y)); }); if (ending.length) att.push(['🧾', `${ending.length} asset${ending.length > 1 ? 's become' : ' becomes'} fully depreciated in ${y}`, 'assets']);
+        const ending = D.assets.filter(a => { const s = assetState(a, `${y}-12`); return !s.disposed && s.endYm && s.endYm.startsWith(String(y)); }); if (ending.length) att.push(['🧾', `${ending.length} asset${ending.length > 1 ? 's become' : ' becomes'} fully depreciated in ${y}`, 'assets']);
 
         body.innerHTML = `
             ${periodBar(ctx)}
@@ -62,10 +66,10 @@ export function render(ctx, body) {
                 { label: 'Expenses', html: ctx.moneyH(E, 0), tone: 'amber', sub: chg(E, lyE) },
                 { label: 'Net profit', html: ctx.moneyH(N, 0), tone: N >= 0 ? 'blue' : 'red', sub: R ? `Margin ${(N / R * 100).toFixed(1)}%` : '' },
                 { label: 'Budget used (expenses)', value: BE ? `${Math.round(E / BE * 100)}%` : '—', tone: BE && E > BE ? 'red' : 'gray', sub: BE ? `${amt0(E)} of ${amt0(BE)} planned` : 'no budget for this period' },
-                { label: 'Cash, banks & wallets', html: ctx.moneyH(cash, 0), tone: cash < 0 ? 'red' : 'violet', sub: `${ctx.D.sources.length} payment sources · today` },
+                { label: 'Cash, banks & wallets', html: ctx.moneyH(cash, 0), tone: cash < 0 ? 'red' : 'violet', sub: `${ctx.D.sources.length} payment sources · today${ctx.projectId ? ' · all projects' : ''}` },
                 { label: 'Unpaid expenses', html: ctx.moneyH(sum(pays.map(t => t.balanceBase)), 0), tone: pays.length ? 'red' : 'gray', sub: `${pays.length} entries · ${pays.filter(t => t.overdue).length} overdue` },
                 { label: 'Receivables', html: ctx.moneyH(sum(recs.map(t => t.balanceBase)), 0), tone: recs.length ? 'amber' : 'gray', sub: `${recs.length} not received · ${recs.filter(t => t.overdue).length} overdue` },
-                { label: 'Depreciation', html: ctx.moneyH(dep, 0), tone: 'violet', sub: `${ctx.D.assets.filter(a => !a.disposedDate).length} assets` }
+                { label: 'Depreciation', html: ctx.moneyH(dep, 0), tone: 'violet', sub: `${D.assets.filter(a => !a.disposedDate).length} assets` }
             ])}
             <div class="bg-row2">
                 <div class="card"><div class="card-head"><div><h3>Revenue vs expenses vs budget · ${y}</h3><p class="muted small">Monthly, ${esc(ctx.CFG.baseCurrency)}${ver ? ` · budget "${esc(ver.name)}"` : ''}</p></div></div>
