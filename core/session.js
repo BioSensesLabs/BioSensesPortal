@@ -23,6 +23,7 @@ export const MODULES = [
     { key: 'communication', name: 'Communication', route: 'communication', tabs: [['templates', 'Templates'], ['send', 'Send'], ['log', 'Message Log']] },
     { key: 'hr', name: 'Leaves & Overtime', route: 'hr', tabs: [['leaves', 'Leaves'], ['overtime', 'Overtime']] },
     { key: 'review', name: 'Performance Review', route: 'review', tabs: [] },
+    { key: 'budget', name: 'Budget', route: 'budget', tabs: [['dashboard', 'Dashboard'], ['plan', 'Budget plan'], ['income', 'Sales & income'], ['expenses', 'Expenses'], ['payments', 'Payments'], ['assets', 'Fixed assets'], ['reports', 'Reports'], ['settings', 'Settings']] },
     { key: 'rnd', name: 'R&D Portal', route: 'rnd', tabs: [] },
     { key: 'acculab', name: 'Acculab', route: 'acculab', tabs: [] },
     { key: 'admin', name: 'Administration', route: 'admin', tabs: [['users', 'User accounts'], ['roles', 'Roles & permissions'], ['audit', 'Audit trail'], ['migration', 'Data migration']] }

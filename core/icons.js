@@ -10,10 +10,11 @@ const P = {
     acculab: '<rect class="f" x="3" y="4" width="18" height="12" rx="2"/><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8.5 20h7M12 16v4"/><path d="M6.5 10.5h2.2l1.4-2.8 2.4 5.6 1.4-2.8h3.6"/>',
     hr: '<rect class="f" x="3" y="5" width="14" height="14" rx="2"/><path d="M17 10.5V7a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h5.5"/><path d="M3 9.5h14M7 3v4M13 3v4"/><circle cx="17" cy="17" r="4.2"/><path d="M17 15.1v2.1l1.4 1"/>',
     review: '<path class="f" d="m12 9.2 1.2 2.4 2.6.4-1.9 1.8.5 2.6-2.4-1.2-2.4 1.2.5-2.6-1.9-1.8 2.6-.4z"/><path d="m12 9.2 1.2 2.4 2.6.4-1.9 1.8.5 2.6-2.4-1.2-2.4 1.2.5-2.6-1.9-1.8 2.6-.4z"/><circle cx="12" cy="3.8" r="1.6"/><circle cx="4.2" cy="17.6" r="1.6"/><circle cx="19.8" cy="17.6" r="1.6"/><path d="M8.3 5.3A8.3 8.3 0 0 0 3.8 12.6M15.7 5.3a8.3 8.3 0 0 1 4.5 7.3M7.4 21a8.3 8.3 0 0 0 9.2 0"/>',
+    budget: '<rect class="f" x="3" y="6" width="18" height="13" rx="2.5"/><rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10h18"/><path d="M7 6V4.5h10V6"/><circle cx="16" cy="14.5" r="1.6"/><path d="M6.5 14.5h4"/>',
     admin: '<path class="f" d="M12 2.8 19.5 5.6v5.6c0 4.7-3.2 8.3-7.5 9.9-4.3-1.6-7.5-5.2-7.5-9.9V5.6z"/><path d="M12 2.8 19.5 5.6v5.6c0 4.7-3.2 8.3-7.5 9.9-4.3-1.6-7.5-5.2-7.5-9.9V5.6z"/><circle cx="12" cy="9.6" r="2.4"/><path d="M8.1 16c.8-1.8 2.2-2.8 3.9-2.8s3.1 1 3.9 2.8"/>'
 };
 export function icon(name, size = 20) {
     return `<svg class="ico" viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[name] || P.home}</svg>`;
 }
 // Page titles still pass their old emoji; these are swapped for the matching icon.
-export const EMOJI_ICON = { '🏠': 'home', '🧪': 'referral', '⭐': 'loyalty', '📦': 'inventory', '💬': 'communication', '🔬': 'rnd', '🛡️': 'admin', '🗓️': 'hr', '🌟': 'review', '🖥️': 'acculab' };
+export const EMOJI_ICON = { '🏠': 'home', '🧪': 'referral', '⭐': 'loyalty', '📦': 'inventory', '💬': 'communication', '🔬': 'rnd', '🛡️': 'admin', '🗓️': 'hr', '🌟': 'review', '🖥️': 'acculab', '💰': 'budget' };
