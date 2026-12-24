@@ -40,9 +40,9 @@ export function render(ctx, body, tab) {
     const canChange = (e) => !ctx.isClosed(e.date);
     const table = new DataTable(body.querySelector('#en-table'), {
         exportName: isExp ? 'Budget_Expenses' : 'Budget_Income', sheetName: isExp ? 'Expenses' : 'Income',
-        initialSort: { key: 'date', dir: 'desc' }, selectable: ctx.canEdit,
+        initialSort: { key: 'date', dir: 'desc' }, selectable: ctx.canEdit || ctx.canDel,
         searchPlaceholder: `Search number, ${K.party.toLowerCase()}, description, reference…`,
-        bulkActions: ctx.canEdit ? [{ key: 'pay', label: isExp ? '✓ Mark as paid' : '✓ Mark as received', tone: 'success' }] : [],
+        bulkActions: [...(ctx.canEdit ? [{ key: 'pay', label: isExp ? '✓ Mark as paid' : '✓ Mark as received', tone: 'success' }] : []), ...(ctx.canDel ? [{ key: 'del', label: '🗑 Delete selected', tone: 'danger' }] : [])],
         columns: [
             { key: 'number', label: 'No.', render: e => `<b>${esc(e.number || '—')}</b>${e.invRef ? (e.invMissing ? ` ${badge('Deleted in Inventory', 'red')}` : `<div class="small muted">from Lab Inventory</div>`) : ''}${e.recurringId ? `<div class="small muted">recurring</div>` : ''}` },
             { key: 'date', label: 'Date', filter: 'range' },
@@ -66,14 +66,15 @@ export function render(ctx, body, tab) {
         rowClass: e => T(e).overdue ? 'row-bad' : '',
         onRowClick: (e) => openEntry(e),
         onAction: (a, e) => { if (a === 'edit') openEntry(e); if (a === 'dup') openEntry(null, { ...e, date: ctx.today, payments: [], number: '', invRef: '', recurringId: '', recurringYm: '' }); if (a === 'del') del(e); if (a === 'pay') quickPay([e]); },
-        onBulk: (k, rows) => { if (k === 'pay') quickPay(rows.filter(e => T(e).balance > 0.0005 && canChange(e) && !e.invRef)); },
+        onBulk: (k, rows) => { if (k === 'pay') quickPay(rows.filter(e => T(e).balance > 0.0005 && canChange(e) && !e.invRef)); if (k === 'del') bulkDelete(rows, 'the selected entries'); },
         toolbarHtml: [
             ctx.canAdd ? `<button class="btn btn-primary btn-sm" data-tool="add">+ Add ${isExp ? 'expense' : 'income'}</button>` : '',
             isExp && ctx.canAdd ? (invCfg(ctx).on ? '<button class="btn btn-ghost btn-sm" data-tool="invsync">↻ Sync Lab Inventory</button>' : '<button class="btn btn-ghost btn-sm" data-tool="inv">⇩ From Lab Inventory</button>') : '',
             isExp ? '<button class="btn btn-ghost btn-sm" data-tool="rec">↻ Recurring</button>' : '',
-            ctx.canAdd ? '<button class="btn btn-ghost btn-sm" data-tool="import">⬆ Import Excel</button>' : ''
+            ctx.canAdd ? '<button class="btn btn-ghost btn-sm" data-tool="import">⬆ Import Excel</button>' : '',
+            ctx.canDel ? '<button class="btn btn-ghost btn-sm" data-tool="clean">🗑 Clean up…</button>' : ''
         ].join(''),
-        onToolbar: (k) => { if (k === 'add') openEntry(null); if (k === 'import') importExcel(); if (k === 'inv') fromInventory(); if (k === 'rec') recurringList(); if (k === 'invsync') { if (ctx.invSyncNow) { ctx.invSyncNow(); toast('Checking Lab Inventory…', 'info'); } } }
+        onToolbar: (k) => { if (k === 'add') openEntry(null); if (k === 'import') importExcel(); if (k === 'inv') fromInventory(); if (k === 'rec') recurringList(); if (k === 'clean') cleanUp(); if (k === 'invsync') { if (ctx.invSyncNow) { ctx.invSyncNow(); toast('Checking Lab Inventory…', 'info'); } } }
     });
     const refresh = () => { stats(); invLine(); table.setRows(list()); };
     refresh();
@@ -249,6 +250,75 @@ export function render(ctx, body, tab) {
         toast('Deleted.');
     }
 
+    // ---------- Clean up: undo an import, delete selected, delete filtered / all ----------
+    const lockedByInv = (e) => !!(e.invRef && !e.invMissing && invCfg(ctx).on);
+    function batchOf(e) {
+        if (e.importBatch) return e.importBatch;
+        // imports made before batches were recorded: same person, same minute, marked "Imported from Excel"
+        if (e.notes === 'Imported from Excel' && e.createdAt) return `old_${e.createdBy || ''}_${Math.floor(Number(e.createdAt) / 60000)}`;
+        return null;
+    }
+    function imports() {
+        const g = new Map();
+        list().forEach(e => { const b = batchOf(e); if (!b) return; const o = g.get(b) || { id: b, rows: [], at: Number(e.importedAt || e.createdAt) || 0, by: e.createdBy || '' }; o.rows.push(e); g.set(b, o); });
+        return [...g.values()].sort((a, b) => b.at - a.at);
+    }
+    async function bulkDelete(rows, what) {
+        const closed = rows.filter(e => ctx.isClosed(e.date)), linked = rows.filter(e => !ctx.isClosed(e.date) && lockedByInv(e));
+        const go = rows.filter(e => !ctx.isClosed(e.date) && !lockedByInv(e));
+        const skipTxt = [closed.length && `${closed.length} in closed months`, linked.length && `${linked.length} linked to Lab Inventory (delete those invoices in Lab Inventory instead)`].filter(Boolean).join(' and ');
+        if (!go.length) return toast(`Nothing can be deleted${skipTxt ? ': ' + skipTxt : ''}.`, 'warn', 6000);
+        const total = r3(sum(go.map(e => T(e).totalBase)));
+        const big = go.length > 20;
+        const m = modal({
+            title: `Delete ${go.length} ${isExp ? 'expense' : 'income'} entr${go.length === 1 ? 'y' : 'ies'}?`, size: 'sm',
+            body: `<p>This permanently deletes ${esc(what)}: <b>${go.length}</b> entr${go.length === 1 ? 'y' : 'ies'}, total <b>${amt(total)} ${esc(ctx.CFG.baseCurrency)}</b>, with their payments. It cannot be undone.</p>
+                ${skipTxt ? `<div class="notice">Kept: ${esc(skipTxt)}.</div>` : ''}
+                <p class="muted small">Tip: an Excel export of the list first gives you a copy.</p>
+                ${big ? `<div class="field"><label>Type <b>DELETE</b> to confirm</label><input id="del-ok" autocomplete="off"></div>` : ''}<div class="form-error" hidden></div>`,
+            footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn btn-danger" data-go>Delete ${go.length}</button>`
+        });
+        m.q('[data-go]').addEventListener('click', async () => {
+            if (big && m.q('#del-ok').value.trim().toUpperCase() !== 'DELETE') { const er = m.q('.form-error'); er.textContent = 'Type DELETE to confirm.'; er.hidden = false; return; }
+            const btn = m.q('[data-go]'); btn.disabled = true; btn.textContent = 'Deleting…';
+            try {
+                for (let i = 0; i < go.length; i += 300) {
+                    const part = go.slice(i, i + 300), u = {};
+                    part.forEach(e => { u[`${K.coll}/${e.id}`] = null; });
+                    await ctx.saveMany(u, i === 0 ? 'Delete' : null, i === 0 ? `Deleted ${go.length} ${isExp ? 'expenses' : 'income entries'} (${what}) · total ${amt(total)} · ${go.slice(0, 40).map(e => e.number).join(', ')}${go.length > 40 ? '…' : ''}` : '', `${go.length} entries`);
+                }
+                table.state.selected.clear();
+                toast(`${go.length} deleted.${skipTxt ? ' Kept ' + skipTxt + '.' : ''}`, 'ok', 5000);
+                m.close();
+            } catch (ex) { console.error(ex); const er = m.q('.form-error'); er.textContent = 'Could not delete: ' + (ex.message || ex); er.hidden = false; btn.disabled = false; btn.textContent = `Delete ${go.length}`; }
+        });
+    }
+    function cleanUp() {
+        const imps = imports();
+        const shown = table._filtered || list();
+        const filtered = shown.length !== list().length;
+        const m = modal({
+            title: `Clean up ${isExp ? 'expenses' : 'income'}`, size: 'lg',
+            body: `<h4>Undo an Excel import</h4>
+                ${imps.length ? `<div class="dt-scroll"><table class="table"><thead><tr><th>Imported</th><th>By</th><th class="num">Entries</th><th>Dates in the file</th><th class="num">Total (${esc(ctx.CFG.baseCurrency)})</th><th></th></tr></thead><tbody>
+                ${imps.map(b => { const ds = b.rows.map(e => e.date).sort(); return `<tr><td><b>${esc(new Date(b.at).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }))}</b></td><td>${esc(b.by)}</td><td class="num">${b.rows.length}</td><td>${esc(ds[0])} – ${esc(ds[ds.length - 1])}</td><td class="num">${amt(sum(b.rows.map(e => T(e).totalBase)))}</td><td><button class="btn btn-danger btn-sm" data-undo="${esc(b.id)}">Undo this import</button></td></tr>`; }).join('')}
+                </tbody></table></div>` : '<p class="muted">No Excel imports found.</p>'}
+                <h4>Delete in bulk</h4>
+                <p class="muted small">To delete only some entries, close this window, tick them in the list and press "Delete selected". Use the search and filters (date, category, status…) to narrow the list first.</p>
+                <div class="row gap wrap">
+                    ${filtered ? `<button class="btn btn-ghost" data-shown>Delete the ${shown.length} entries shown with the current filters</button>` : ''}
+                    ${ctx.superAdmin ? `<button class="btn btn-danger" data-all>Delete ALL ${list().length} ${isExp ? 'expenses' : 'income entries'}</button>` : '<span class="muted small">Only the Super Admin can delete everything at once.</span>'}
+                </div>`,
+            footer: '<button class="btn btn-ghost" data-close>Close</button>'
+        });
+        m.el.addEventListener('click', ev => {
+            const t = ev.target.closest('button'); if (!t) return;
+            if (t.dataset.undo) { const b = imps.find(x => x.id === t.dataset.undo); m.close(); bulkDelete(b.rows, `the Excel import of ${new Date(b.at).toLocaleString('en-GB')}`); }
+            if (t.matches('[data-shown]')) { m.close(); bulkDelete(shown, 'the entries shown with the current filters'); }
+            if (t.matches('[data-all]')) { m.close(); bulkDelete(list(), `all ${isExp ? 'expenses' : 'income entries'}`); }
+        });
+    }
+
     // ---------- Record a payment / receipt (one or many entries) ----------
     function quickPay(rows) {
         if (!rows.length) return toast(`Nothing to ${isExp ? 'pay' : 'receive'} in the selection (already ${isExp ? 'paid' : 'received'} or in a closed month).`, 'warn');
@@ -317,6 +387,7 @@ export function render(ctx, body, tab) {
                 const startAt = {};
                 for (const [y, n] of Object.entries(byYear)) { const res = await runTransaction(r(`${ctx.base}/counters/${K.kind}/${y}`), (c) => (Number(c) || 0) + n); startAt[y] = res.snapshot.val() - n; }
                 const upd = {}; const pre = isExp ? ctx.CFG.expensePrefix : ctx.CFG.incomePrefix;
+                const importBatch = `imp_${Date.now()}`, importedAt = Date.now();
                 rows.forEach(rw => {
                     const y = rw.date.slice(0, 4); const no = `${pre}-${y}-${String(++startAt[y]).padStart(4, '0')}`;
                     const a = accBy.get(normName(rw.account)) || accBy.get(String(rw.account).trim());
@@ -325,10 +396,10 @@ export function render(ctx, body, tab) {
                     const s = rw.paidFrom ? srcBy.get(normName(rw.paidFrom)) : null;
                     const party = ctx.D.parties.find(p => normName(p.name) === normName(rw.party));
                     upd[`${K.coll}/${ctx.newKey(K.coll)}`] = { number: no, date: rw.date, accountId: a.id, costCentreId: (ccBy.get(normName(rw.costCentre)) || {}).id || '', [K.partyKey]: rw.party || '', [K.partyId]: party ? party.id : '', description: rw.description || '', reference: rw.reference || '',
-                        net, tax, taxRate: net ? Math.round(tax / net * 10000) / 100 : 0, taxRateId: '', currency: cur, fxRate: ctx.curRate(cur), dueDate: rw.dueDate || '', notes: 'Imported from Excel',
+                        net, tax, taxRate: net ? Math.round(tax / net * 10000) / 100 : 0, taxRateId: '', currency: cur, fxRate: ctx.curRate(cur), dueDate: rw.dueDate || '', notes: 'Imported from Excel', importBatch, importedAt,
                         payments: s ? [{ sourceId: s.id, date: rw.paidDate || rw.date, amount: r3(net + tax), method: rw.method || '', reference: '' }] : [], ...ctx.stamp(true) };
                 });
-                await ctx.saveMany(upd, 'Import', `Imported ${rows.length} ${isExp ? 'expenses' : 'income entries'} from Excel`);
+                await ctx.saveMany(upd, 'Import', `Imported ${rows.length} ${isExp ? 'expenses' : 'income entries'} from Excel (batch ${importBatch})`);
                 return { added: rows.length, updated: 0, skipped: 0 };
             }
         });
