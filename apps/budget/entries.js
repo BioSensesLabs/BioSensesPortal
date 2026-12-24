@@ -7,7 +7,8 @@ import { esc, byText, normName, addMonths, parseDate } from '../../core/util.js'
 import { toast, confirmBox, modal, formHtml, readForm, validateRequired, statCards, badge, formModal } from '../../core/ui.js';
 import { openImport } from '../../core/importer.js';
 import { entryTotals, payList, r3, ymOf, recurringDue, sum } from './calc.js';
-import { statusBadge, statusText, amt, budgetLeft, monthLabel } from './index.js';
+import { statusBadge, statusText, amt, budgetLeft, monthLabel, invStatusText } from './index.js';
+import { invCfg } from './invsync.js';
 
 export function render(ctx, body, tab) {
     const isExp = tab === 'expenses';
@@ -17,7 +18,8 @@ export function render(ctx, body, tab) {
     let invSuppliers = [];
     if (isExp) get(r('apps/inventory/suppliers')).then(s => { invSuppliers = Object.values(s.val() || {}).map(x => x && x.name).filter(Boolean); }).catch(() => {});
 
-    body.innerHTML = `<div id="en-stats"></div><div class="card"><div id="en-table"></div></div>`;
+    body.innerHTML = `<div id="en-stats"></div>${isExp ? '<div class="muted small bg-invline" id="en-inv"></div>' : ''}<div class="card"><div id="en-table"></div></div>`;
+    const invLine = () => { const el = body.querySelector('#en-inv'); if (el) el.innerHTML = invCfg(ctx).on ? `🔗 Lab Inventory link: ${esc(invStatusText(ctx))}` : ''; };
     const list = () => ctx.D[K.coll];
     const T = (e) => entryTotals(e, ctx.today);
     const srcText = (e) => [...new Set(payList(e).map(p => ctx.srcName(p.sourceId)).filter(Boolean))].join(', ');
@@ -42,7 +44,7 @@ export function render(ctx, body, tab) {
         searchPlaceholder: `Search number, ${K.party.toLowerCase()}, description, reference…`,
         bulkActions: ctx.canEdit ? [{ key: 'pay', label: isExp ? '✓ Mark as paid' : '✓ Mark as received', tone: 'success' }] : [],
         columns: [
-            { key: 'number', label: 'No.', render: e => `<b>${esc(e.number || '—')}</b>${e.invRef ? `<div class="small muted">from Inventory</div>` : ''}${e.recurringId ? `<div class="small muted">recurring</div>` : ''}` },
+            { key: 'number', label: 'No.', render: e => `<b>${esc(e.number || '—')}</b>${e.invRef ? (e.invMissing ? ` ${badge('Deleted in Inventory', 'red')}` : `<div class="small muted">from Lab Inventory</div>`) : ''}${e.recurringId ? `<div class="small muted">recurring</div>` : ''}` },
             { key: 'date', label: 'Date', filter: 'range' },
             { key: 'account', label: 'Category', value: e => ctx.tools.label(e.accountId), filter: true, filterValue: e => (ctx.tools.topOf(e.accountId) || {}).name || '', filterLabel: 'All categories', render: e => `${esc((ctx.tools.byId.get(e.accountId) || {}).name || '(deleted)')}<div class="muted small">${esc(((ctx.tools.topOf(e.accountId) || {}).id !== e.accountId ? (ctx.tools.topOf(e.accountId) || {}).name : '') || '')}</div>` },
             { key: 'cc', label: 'Cost centre', value: e => ctx.ccName(e.costCentreId), filter: true },
@@ -56,24 +58,24 @@ export function render(ctx, body, tab) {
             { key: 'notes', label: 'Notes', hidden: true, exportOnly: false, exportValue: e => e.notes || '' }
         ],
         rowActions: (e) => [
-            ctx.canEdit && T(e).balance > 0.0005 && canChange(e) ? actBtn('pay', isExp ? '💳' : '💵', isExp ? 'Record a payment' : 'Record a receipt') : '',
+            ctx.canEdit && T(e).balance > 0.0005 && canChange(e) && !e.invRef ? actBtn('pay', isExp ? '💳' : '💵', isExp ? 'Record a payment' : 'Record a receipt') : '',
             actBtn('edit', ctx.canEdit && canChange(e) ? '✎' : '👁', ctx.canEdit && canChange(e) ? 'Edit' : 'View'),
             ctx.canAdd ? actBtn('dup', '⧉', 'Duplicate') : '',
-            ctx.canDel && canChange(e) ? actBtn('del', '🗑', 'Delete', 'danger') : ''
+            ctx.canDel && canChange(e) && (!e.invRef || e.invMissing || !invCfg(ctx).on) ? actBtn('del', '🗑', 'Delete', 'danger') : ''
         ].join(''),
         rowClass: e => T(e).overdue ? 'row-bad' : '',
         onRowClick: (e) => openEntry(e),
         onAction: (a, e) => { if (a === 'edit') openEntry(e); if (a === 'dup') openEntry(null, { ...e, date: ctx.today, payments: [], number: '', invRef: '', recurringId: '', recurringYm: '' }); if (a === 'del') del(e); if (a === 'pay') quickPay([e]); },
-        onBulk: (k, rows) => { if (k === 'pay') quickPay(rows.filter(e => T(e).balance > 0.0005 && canChange(e))); },
+        onBulk: (k, rows) => { if (k === 'pay') quickPay(rows.filter(e => T(e).balance > 0.0005 && canChange(e) && !e.invRef)); },
         toolbarHtml: [
             ctx.canAdd ? `<button class="btn btn-primary btn-sm" data-tool="add">+ Add ${isExp ? 'expense' : 'income'}</button>` : '',
-            isExp && ctx.canAdd ? '<button class="btn btn-ghost btn-sm" data-tool="inv">⇩ From Lab Inventory</button>' : '',
+            isExp && ctx.canAdd ? (invCfg(ctx).on ? '<button class="btn btn-ghost btn-sm" data-tool="invsync">↻ Sync Lab Inventory</button>' : '<button class="btn btn-ghost btn-sm" data-tool="inv">⇩ From Lab Inventory</button>') : '',
             isExp ? '<button class="btn btn-ghost btn-sm" data-tool="rec">↻ Recurring</button>' : '',
             ctx.canAdd ? '<button class="btn btn-ghost btn-sm" data-tool="import">⬆ Import Excel</button>' : ''
         ].join(''),
-        onToolbar: (k) => { if (k === 'add') openEntry(null); if (k === 'import') importExcel(); if (k === 'inv') fromInventory(); if (k === 'rec') recurringList(); }
+        onToolbar: (k) => { if (k === 'add') openEntry(null); if (k === 'import') importExcel(); if (k === 'inv') fromInventory(); if (k === 'rec') recurringList(); if (k === 'invsync') { if (ctx.invSyncNow) { ctx.invSyncNow(); toast('Checking Lab Inventory…', 'info'); } } }
     });
-    const refresh = () => { stats(); table.setRows(list()); };
+    const refresh = () => { stats(); invLine(); table.setRows(list()); };
     refresh();
     if (isExp && ctx.canAdd) generateRecurring(true);
 
@@ -99,20 +101,23 @@ export function render(ctx, body, tab) {
         if (!e && !ctx.canAdd) return;
         const v = { date: ctx.today, currency: ctx.CFG.baseCurrency, fxRate: 1, taxRateId: '', ...src };
         if (v.tax === undefined) v.tax = '';
-        const fields = BASE_FIELDS(v).map(f => ({ ...f, readonly: readOnly || f.readonly }));
+        const fromInv = !!(e && e.invRef && !e.invMissing && invCfg(ctx).on);
+        const INV_LOCKED = ['date', 'net', 'currency', 'fxRate', 'taxRateId', 'tax', 'dueDate', 'reference', K.partyKey];
+        const fields = BASE_FIELDS(v).map(f => ({ ...f, readonly: readOnly || f.readonly || (fromInv && INV_LOCKED.includes(f.key)) }));
         let pays = payList(src).map(p => ({ ...p }));
         let mode = !pays.length ? 'unpaid' : (e && T(e).isPaid && pays.length === 1) ? 'paid' : 'partial';
         const methods = ctx.CFG.paymentMethods;
         const srcOpts = (keep) => ctx.srcOptions(keep);
+        const payRO = readOnly || fromInv;
         const m = modal({
             title: e ? `${K.One} ${e.number || ''}${readOnly ? ' (view only)' : ''}` : (copyFrom ? `Duplicate ${K.one}` : `Add ${K.one}`), size: 'lg',
-            body: `<form novalidate>${readOnly && e && ctx.isClosed(e.date) ? `<div class="notice">${esc(ctx.closedMsg())}</div>` : ''}${formHtml(fields, v)}
+            body: `<form novalidate>${readOnly && e && ctx.isClosed(e.date) ? `<div class="notice">${esc(ctx.closedMsg())}</div>` : ''}${fromInv && !readOnly ? `<div class="notice notice-info">🔗 This expense comes from Lab Inventory invoice <b>${esc(e.reference || '')}</b>${e.invOrder ? ` (order ${esc(e.invOrder)})` : ''}. Its amount, dates and payments follow Lab Inventory — change them there. You can change the category, cost centre, description and notes here.</div>` : ''}${formHtml(fields, v)}
                 <div class="bg-pay">
                     <div class="bg-pay-head"><b>${isExp ? 'Payment' : 'Receipt'}</b>
-                        <div class="bg-seg" data-mode>${[['unpaid', K.unpaid], ['paid', isExp ? 'Paid in full' : 'Received in full'], ['partial', isExp ? 'Partly paid / several payments' : 'Partly received / several receipts']].map(([k, l]) => `<button type="button" data-m="${k}" class="${mode === k ? 'on' : ''}" ${readOnly ? 'disabled' : ''}>${l}</button>`).join('')}</div>
+                        <div class="bg-seg" data-mode>${[['unpaid', K.unpaid], ['paid', isExp ? 'Paid in full' : 'Received in full'], ['partial', isExp ? 'Partly paid / several payments' : 'Partly received / several receipts']].map(([k, l]) => `<button type="button" data-m="${k}" class="${mode === k ? 'on' : ''}" ${payRO ? 'disabled' : ''}>${l}</button>`).join('')}</div>
                     </div>
                     <div id="pay-rows"></div>
-                    ${readOnly ? '' : '<button type="button" class="btn btn-link btn-sm" id="pay-add" hidden>+ Add another payment</button>'}
+                    ${payRO ? '' : '<button type="button" class="btn btn-link btn-sm" id="pay-add" hidden>+ Add another payment</button>'}
                 </div>
                 ${isExp && !e && !readOnly ? `<label class="check bg-repeat"><input type="checkbox" id="rep"> Repeat every month (rent, salaries, subscriptions…) — creates the next months automatically as ${K.unpaid}</label>` : ''}
                 <div class="bg-sum" id="en-sum"></div>
@@ -145,12 +150,12 @@ export function render(ctx, body, tab) {
 
         const rowsEl = q('#pay-rows');
         const rowHtml = (p, i, full) => `<div class="bg-pay-row" data-i="${i}">
-            <label><span>${K.paidFrom} *</span><select class="p-src" ${readOnly ? 'disabled' : ''}><option value="">Choose…</option>${srcOpts(p.sourceId).map(o => `<option value="${esc(o.value)}" ${o.value === p.sourceId ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>
-            <label><span>Date *</span><input type="date" class="p-date" value="${esc(p.date || q('[name=date]').value || ctx.today)}" ${readOnly ? 'disabled' : ''}></label>
-            <label ${full ? 'hidden' : ''}><span>Amount *</span><input type="number" step="0.001" min="0" class="p-amt" value="${esc(p.amount ?? '')}" ${readOnly ? 'disabled' : ''}></label>
-            <label><span>Method</span><select class="p-method" ${readOnly ? 'disabled' : ''}>${[...new Set([...(p.method ? [p.method] : []), ...methods])].map(x => `<option ${x === p.method ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
-            <label><span>Reference</span><input class="p-ref" value="${esc(p.reference || '')}" placeholder="Cheque / transfer no." ${readOnly ? 'disabled' : ''}></label>
-            ${!full && !readOnly ? '<button type="button" class="icon-btn danger p-del" title="Remove">✕</button>' : ''}
+            <label><span>${K.paidFrom} *</span><select class="p-src" ${payRO ? 'disabled' : ''}><option value="">Choose…</option>${srcOpts(p.sourceId).map(o => `<option value="${esc(o.value)}" ${o.value === p.sourceId ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select></label>
+            <label><span>Date *</span><input type="date" class="p-date" value="${esc(p.date || q('[name=date]').value || ctx.today)}" ${payRO ? 'disabled' : ''}></label>
+            <label ${full ? 'hidden' : ''}><span>Amount *</span><input type="number" step="0.001" min="0" class="p-amt" value="${esc(p.amount ?? '')}" ${payRO ? 'disabled' : ''}></label>
+            <label><span>Method</span><select class="p-method" ${payRO ? 'disabled' : ''}>${[...new Set([...(p.method ? [p.method] : []), ...methods])].map(x => `<option ${x === p.method ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+            <label><span>Reference</span><input class="p-ref" value="${esc(p.reference || '')}" placeholder="Cheque / transfer no." ${payRO ? 'disabled' : ''}></label>
+            ${!full && !payRO ? '<button type="button" class="icon-btn danger p-del" title="Remove">✕</button>' : ''}
         </div>`;
         const readRows = () => [...rowsEl.querySelectorAll('.bg-pay-row')].map(d => ({ sourceId: d.querySelector('.p-src').value, date: d.querySelector('.p-date').value, amount: Number(d.querySelector('.p-amt').value) || 0, method: d.querySelector('.p-method').value, reference: d.querySelector('.p-ref').value.trim() }));
         const drawRows = () => {
@@ -162,7 +167,7 @@ export function render(ctx, body, tab) {
         };
         const syncFull = () => { if (mode === 'paid') { const a = rowsEl.querySelector('.p-amt'); if (a) a.value = totalNow(); } };
         q('[data-mode]').addEventListener('click', ev => {
-            const b = ev.target.closest('[data-m]'); if (!b || readOnly) return;
+            const b = ev.target.closest('[data-m]'); if (!b || payRO) return;
             if (rowsEl.querySelector('.bg-pay-row')) pays = readRows();
             mode = b.dataset.m;
             if (mode === 'paid') pays = [{ ...(pays[0] || {}), amount: totalNow() }];
@@ -198,15 +203,16 @@ export function render(ctx, body, tab) {
             if (d.dueDate && d.dueDate < d.date) return showErr('The due date cannot be before the date.');
             const total = r3((Number(d.net) || 0) + (Number(d.tax) || 0));
             let list2 = [];
-            if (mode === 'paid') { const p = readRows()[0]; list2 = [{ ...p, amount: total }]; }
+            if (fromInv) list2 = payList(e);
+            else if (mode === 'paid') { const p = readRows()[0]; list2 = [{ ...p, amount: total }]; }
             if (mode === 'partial') list2 = readRows().filter(p => p.amount || p.sourceId);
-            for (const p of list2) {
+            for (const p of (fromInv ? [] : list2)) {
                 if (!p.sourceId) return showErr(`Choose "${K.paidFrom}" for every ${K.pay.toLowerCase()}.`);
                 if (!(p.amount > 0)) return showErr(`Every ${K.pay.toLowerCase()} needs an amount.`);
                 if (!p.date) return showErr(`Every ${K.pay.toLowerCase()} needs a date.`);
                 if (ctx.isClosed(p.date)) return showErr(`A ${K.pay.toLowerCase()} is dated in a closed month.`);
             }
-            if (mode === 'partial' && !list2.length) return showErr(`Add at least one ${K.pay.toLowerCase()}, or choose "${K.unpaid}".`);
+            if (!fromInv && mode === 'partial' && !list2.length) return showErr(`Add at least one ${K.pay.toLowerCase()}, or choose "${K.unpaid}".`);
             if (r3(sum(list2.map(p => p.amount))) - total > 0.0005 && !await confirmBox(`The ${K.pay.toLowerCase()}s add up to more than the total. Save anyway?`, { ok: 'Save', tone: 'primary' })) return;
             const taxRate = (ctx.D.taxRates.find(t => t.id === d.taxRateId) || {}).rate || 0;
             const party = ctx.D.parties.find(p => normName(p.name) === normName(d[K.partyKey]));
@@ -440,7 +446,7 @@ export function render(ctx, body, tab) {
         });
     }
 
-    return { update: refresh };
+    return { update: refresh, invStatus: invLine };
 }
 
 // Used by tests and Excel templates.

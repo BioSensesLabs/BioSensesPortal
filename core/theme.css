@@ -343,3 +343,4 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 .bg-rep td, .bg-rep th { white-space: nowrap; }
 @media (max-width: 1100px) { .bg-row2, .bg-row3 { grid-template-columns: 1fr; } .bg-pay-row { grid-template-columns: 1fr 1fr; } }
 .stat-value small.cur { font-size: 13px; color: var(--muted); font-weight: 600; margin-left: 2px; }
+.bg-invline { margin: -8px 0 12px 2px; }

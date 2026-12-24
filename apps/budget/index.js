@@ -10,6 +10,7 @@ import { esc, todayStr, objToList, fmtMoney, byText, normName } from '../../core
 import { toast, confirmBox, formModal, tabBar, pageHeader, badge } from '../../core/ui.js';
 import { audit, stamp } from '../../core/store.js';
 import { DEFAULT_SETTINGS, SOURCE_KINDS, accountTools, ymOf, MONTHS, DEP_ACCOUNT, entryTotals } from './calc.js';
+import { startInvSync, invCfg, methodKey, knownMethods } from './invsync.js';
 
 export const MOD = 'Budget';
 export const BUDGET_TABS = [['dashboard', 'Dashboard'], ['plan', 'Budget plan'], ['income', 'Sales & income'], ['expenses', 'Expenses'], ['payments', 'Payments'], ['assets', 'Fixed assets'], ['reports', 'Reports'], ['settings', 'Settings']];
@@ -61,7 +62,7 @@ export function mount(el) {
         period: { kind: 'ytd', year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) - 1 }, ccId: '',
         planYear: Number(today.slice(0, 4))
     };
-    let tab = tabs[0][0], view = null, loaded = false, seeding = false, renderToken = 0;
+    let tab = tabs[0][0], view = null, loaded = false, seeding = false, renderToken = 0, invStop = null;
     const $ = (s) => el.querySelector(s);
 
     el.innerHTML = `${pageHeader({ title: 'Budget · الميزانية', subtitle: 'Budget plan, sales, expenses, payments by source, fixed assets and depreciation, with budget vs actual and financial reports', icon: '💰' })}
@@ -120,6 +121,8 @@ export function mount(el) {
         ctx.tools = accountTools(D.accounts);
         if (!D.accounts.length && !seeding && (ctx.canAdd || ctx.canEdit)) { seeding = true; seedDefaults(); return; }
         const first = !loaded; loaded = true;
+        if (!invStop) invStop = startInvSync(ctx, () => { if (view && view.invStatus) view.invStatus(); });
+        else if (ctx.invSyncKick) ctx.invSyncKick();
         if (first || !view || !view.update) render(); else { try { view.update(); } catch (e) { console.error(e); render(); } }
     }, e => { $('#bg-body').innerHTML = `<div class="card"><b>The Budget data could not load.</b><p class="muted">${esc(e.message || e)}. If this keeps happening, paste the latest database.rules.json into Firebase.</p></div>`; });
 
@@ -146,7 +149,7 @@ export function mount(el) {
         }
     }
 
-    return () => { unsub && unsub(); if (view && view.destroy) view.destroy(); };
+    return () => { unsub && unsub(); invStop && invStop(); if (view && view.destroy) view.destroy(); };
 }
 
 export const monthLabel = (ym) => ym ? `${MONTHS[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}` : '';
@@ -233,6 +236,7 @@ function renderSettings(ctx, body) {
                 D.currencies.map(c => `<tr><td><b>${esc(c.code)}</b>${c.base ? ' ' + badge('base', 'blue') : ''}</td><td class="num">${c.base ? '1' : `1 ${esc(c.code)} = ${esc(c.rate)} ${esc(CFG.baseCurrency)}`}</td>${act('currencies', c.id, !c.base)}</tr>`).join(''), ['Currency', 'Rate'], 'Currency')}
             ${simple('Asset categories', 'Default useful life and method for new fixed assets.', 'assetCats',
                 D.assetCats.sort((a, b) => byText(a.name, b.name)).map(c => `<tr><td><b>${esc(c.name)}</b></td><td>${esc(Math.round((c.lifeMonths || 0) / 12 * 10) / 10)} years</td><td>${c.method === 'declining' ? `Declining ${esc(c.dbRate || '')}%` : 'Straight line'}</td>${act('assetCats', c.id)}</tr>`).join(''), ['Category', 'Useful life', 'Method'], 'Asset category')}
+            ${invCard(ctx, ed)}
             <div class="card bg-set">
                 <div class="card-head"><div><h3>General</h3><p class="muted small">Rules for the whole module.</p></div>${ed ? '<button class="btn btn-soft btn-sm" data-general>Edit</button>' : ''}</div>
                 <table class="table kv-table"><tbody>
@@ -257,10 +261,11 @@ function renderSettings(ctx, body) {
         if (t.dataset.edit) return editLookup(ctx, t.dataset.edit, ctx.D[t.dataset.edit].find(x => x.id === t.dataset.id));
         if (t.dataset.del) return deleteLookup(ctx, t.dataset.del, ctx.D[t.dataset.del].find(x => x.id === t.dataset.id));
         if (t.matches('[data-general]')) return editGeneral(ctx);
+        if (t.matches('[data-invlink]')) return editInvLink(ctx);
     };
     body.addEventListener('click', onClick);
     draw();
-    return { update: draw, destroy: () => body.removeEventListener('click', onClick) };
+    return { update: draw, invStatus: draw, destroy: () => body.removeEventListener('click', onClick) };
 }
 
 const movesCount = (ctx, srcId) => ctx.D.expenses.filter(e => (e.payments ? Object.values(e.payments) : []).some(p => p && p.sourceId === srcId)).length
@@ -407,4 +412,54 @@ export function budgetLeft(ctx, accountId, date, excludeId) {
     const spent = ctx.D.expenses.filter(e => e.id !== excludeId && e.accountId === accountId && String(e.date).slice(0, 7) === String(date).slice(0, 7))
         .reduce((s, e) => s + (ctx.CFG.expenseBasis === 'net' ? entryTotals(e).netBase : entryTotals(e).totalBase), 0);
     return { planned, spent, left: planned - spent };
+}
+
+// ---------- Lab Inventory link ----------
+export function invStatusText(ctx) {
+    const st = ctx.invStatus || {}, c = invCfg(ctx);
+    if (!c.on || st.state === 'off') return 'Off';
+    if (st.state === 'no-access') return 'Cannot read Lab Inventory (this role needs Lab Inventory view access)';
+    if (st.state === 'no-permission') return 'Runs when someone who can add Budget entries opens Budget';
+    if (st.state === 'error') return `Last check failed: ${st.error}`;
+    if (st.state === 'ok') return `On · checked ${new Date(st.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}${st.added || st.updated ? ` · ${st.added} added, ${st.updated} updated while open` : ' · everything is up to date'}`;
+    return 'On · checking…';
+}
+function invCard(ctx, ed) {
+    const c = invCfg(ctx);
+    const methods = ctx.invMethods || knownMethods(ctx, []);
+    return `<div class="card bg-set">
+        <div class="card-head"><div><h3>Lab Inventory link</h3><p class="muted small">Supplier invoices in Lab Inventory become expenses here automatically and stay in step (amount, due date, payments). Lab Inventory is only read.</p></div>${ed ? '<button class="btn btn-soft btn-sm" data-invlink>Edit</button>' : ''}</div>
+        <table class="table kv-table"><tbody>
+            <tr><td>Status</td><td><b>${esc(invStatusText(ctx))}</b></td></tr>
+            <tr><td>Category</td><td>${esc(ctx.tools.label(c.accountId))}</td></tr>
+            <tr><td>Cost centre</td><td>${esc(ctx.ccName(c.costCentreId) || '— None —')}</td></tr>
+            <tr><td>Invoices from</td><td>${c.startDate ? esc(c.startDate) : 'All invoices'} · expense date = invoice date</td></tr>
+            ${methods.map(m => { const sid = c.methodMap[methodKey(m)]; const auto = !sid ? (ctx.D.sources.find(s => normName(s.name) === normName(m)) || ctx.D.sources.find(s => s.id === c.defaultSourceId)) : null; return `<tr><td>Paid by ${esc(m)} →</td><td>${sid ? esc(ctx.srcName(sid)) : auto ? `${esc(auto.name)} <span class="muted small">(automatic)</span>` : '<span class="req">not linked — payments will have no source</span>'}</td></tr>`; }).join('')}
+        </tbody></table></div>`;
+}
+function editInvLink(ctx) {
+    const c = invCfg(ctx);
+    const methods = ctx.invMethods || knownMethods(ctx, []);
+    const values = { on: c.on, accountId: c.accountId, costCentreId: c.costCentreId, startDate: c.startDate, defaultSourceId: c.defaultSourceId };
+    methods.forEach((m, i) => { values[`m_${i}`] = c.methodMap[methodKey(m)] || ''; });
+    formModal({
+        title: 'Lab Inventory link', size: 'md', values,
+        fields: [
+            { key: 'on', label: 'Add Lab Inventory invoices to Expenses automatically', type: 'checkbox', span: 3 },
+            { key: 'accountId', label: 'Category for these expenses', type: 'select', required: true, options: ctx.accOptions('expense', c.accountId), span: 2 },
+            { key: 'costCentreId', label: 'Cost centre', type: 'select', placeholder: '— None —', options: ctx.ccOptions(c.costCentreId), span: 1 },
+            { key: 'startDate', label: 'Only invoices dated from (optional)', type: 'date', span: 1, help: 'Empty = every invoice' },
+            { key: 'defaultSourceId', label: 'Any other payment method → ', type: 'select', placeholder: '— no source —', options: ctx.srcOptions(c.defaultSourceId), span: 2 },
+            { key: 'hdr', label: 'Payment method in Lab Inventory → payment source here', type: 'static', html: '<span class="muted small">Lab Inventory records only how an invoice was paid. Choose which bank account or wallet each method uses.</span>', span: 3 },
+            ...methods.map((m, i) => ({ key: `m_${i}`, label: m, type: 'select', placeholder: '— automatic (same name, or the one above) —', options: ctx.srcOptions(c.methodMap[methodKey(m)]), span: 1 }))
+        ],
+        onSave: async (d) => {
+            const methodMap = {};
+            methods.forEach((m, i) => { if (d[`m_${i}`]) methodMap[methodKey(m)] = d[`m_${i}`]; });
+            const out = { on: !!d.on, accountId: d.accountId, costCentreId: d.costCentreId || '', startDate: d.startDate || '', defaultSourceId: d.defaultSourceId || '', methodMap };
+            await ctx.save('settings/invSync', out, 'Update', `Lab Inventory link ${out.on ? 'on' : 'off'} · category ${ctx.tools.label(out.accountId)}`);
+            toast('Lab Inventory link saved. Expenses update in a moment.');
+            setTimeout(() => ctx.invSyncNow && ctx.invSyncNow(), 300);
+        }
+    });
 }
