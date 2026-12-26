@@ -548,8 +548,8 @@ export function mount(el) {
         $('#hr-body').innerHTML = `<div class="card"><div id="ot-table"></div></div>`;
         table = new DataTable($('#ot-table'), {
             exportName: SUPER ? 'Overtime_all' : 'My_overtime', sheetName: 'Overtime', initialSort: { key: 'date', dir: 'desc' }, searchPlaceholder: 'Search task, name…',
-            selectable: SUPER, bulkActions: SUPER ? [{ key: 'approve', label: 'Approve selected', tone: 'success' }, { key: 'reject', label: 'Reject selected', tone: 'danger' }, { key: 'paid', label: '💳 Payment status…', tone: 'primary' }] : [],
-            onBulk: (k, rows) => k === 'paid' ? payDialog(rows) : decide('overtime', rows, k === 'approve' ? 'approved' : 'rejected'), rowClass: isNew('overtime'),
+            selectable: SUPER, bulkActions: SUPER ? [{ key: 'approve', label: 'Approve selected', tone: 'success' }, { key: 'reject', label: 'Reject selected', tone: 'danger' }, { key: 'paid', label: '💳 Payment status…', tone: 'primary' }, { key: 'recalc', label: '↻ Recalculate amounts', tone: 'ghost' }] : [],
+            onBulk: (k, rows) => k === 'paid' ? payDialog(rows) : k === 'recalc' ? recalcAmounts(rows) : decide('overtime', rows, k === 'approve' ? 'approved' : 'rejected'), rowClass: isNew('overtime'),
             columns: [
                 { key: 'employee', label: 'Employee', hidden: !SUPER, filter: SUPER, filterLabel: 'All employees', value: x => nameOf(x.uk), render: x => `<b>${esc(nameOf(x.uk))}</b>` },
                 { key: 'date', label: 'Date', filter: 'range', render: x => `${esc(x.date)}<div class="muted small">${esc(DAY_NAMES[new Date(utc(x.date)).getUTCDay()] || '')}</div>` },
@@ -801,8 +801,34 @@ export function mount(el) {
                 await set(r(`${base}/employees/${x.id}`), { startDate: d.startDate || null, annualDays: clean(d.annualDays), sickDays: clean(d.sickDays), hourlyRate: clean(d.hourlyRate), updatedAt: Date.now(), updatedBy: actor() });
                 audit(MOD, 'Update', `Updated leave/overtime settings of ${x.username}`);
                 toast('Saved.');
+                // a new or changed hourly rate: offer to recalculate this person's overtime that is not paid yet
+                const rate = clean(d.hourlyRate);
+                if (rate && rate !== (Number(e.hourlyRate) || null)) setTimeout(() => recalcAmounts(OT.filter(o => o.uk === x.id), rate, true), 300);
             }
         });
+    }
+    /**
+     * Recalculate overtime amounts = paid-equivalent hours × hourly rate (the person's current rate unless given).
+     * Only requests that are Pending, or Approved with payment Pending; Paid, payment-Cancelled, Rejected and Cancelled keep theirs.
+     */
+    async function recalcAmounts(rows, rateFor, fromRateChange) {
+        const rateOf = (o) => typeof rateFor === 'number' ? rateFor : (Number(empOf(o.uk).hourlyRate) || 0);
+        const open = rows.filter(o => o.status === 'pending' || (o.status === 'approved' && payOf(o) === 'pending'));
+        const kept = rows.length - open.length;
+        const change = open.map(o => ({ o, rate: rateOf(o), amount: rateOf(o) ? Math.round((Number(o.equiv) || 0) * rateOf(o) * 1000) / 1000 : null }))
+            .filter(c => c.rate && (c.amount !== (Number(c.o.amount) || null) || Number(c.o.hourlyRate) !== c.rate));
+        const noRate = open.filter(o => !rateOf(o)).length;
+        if (!change.length) { if (!fromRateChange) toast(`Nothing to recalculate${noRate ? ` (${noRate} without an hourly rate)` : ''}${kept ? `; ${kept} paid, cancelled or rejected kept as they are` : ''}.`, 'info', 5000); return; }
+        const before = change.reduce((s, c) => s + (Number(c.o.amount) || 0), 0), after = change.reduce((s, c) => s + (c.amount || 0), 0);
+        const people = [...new Set(change.map(c => nameOf(c.o.uk)))];
+        if (!await confirmBox(`${fromRateChange ? `${people[0]} has ${change.length} overtime record(s) not paid yet. ` : ''}Recalculate ${change.length} amount(s) with ${fromRateChange ? 'the new' : 'the current'} hourly rate?\n\nTotal ${fmtMoney(before)} → ${fmtMoney(after)}.${kept ? `\n${kept} paid, payment-cancelled, rejected or cancelled record(s) keep their amounts.` : ''}${noRate ? `\n${noRate} have no hourly rate and stay without an amount.` : ''}`,
+            { title: 'Recalculate overtime amounts', ok: 'Recalculate', tone: 'primary', cancel: 'Not now' })) return;
+        const upd = {}, now = Date.now();
+        change.forEach(c => { const p = `${base}/overtime/${c.o.uk}/${c.o.id}`; upd[p + '/hourlyRate'] = c.rate; upd[p + '/amount'] = c.amount; upd[p + '/updatedAt'] = now; });
+        await update(r('/'), upd);
+        audit(MOD, 'Update', `Recalculated ${change.length} overtime amount(s) for ${people.join(', ')}: ${fmtMoney(before)} → ${fmtMoney(after)}`);
+        if (table && table.state && table.state.selected) table.state.selected.clear();
+        toast(`${change.length} amount(s) recalculated: ${fmtMoney(after)}.`, 'ok', 5000);
     }
     function editRules() {
         formModal({
