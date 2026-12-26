@@ -85,15 +85,31 @@ export function entitlement(emp, cfg, year) {
     return Number(cfg.annualDays);
 }
 export const sickEntitlement = (emp, cfg) => (emp && emp.sickDays !== undefined && emp.sickDays !== null && emp.sickDays !== '') ? Number(emp.sickDays) : Number(cfg.sickDays);
+// Which leave types are taken from the annual and the sick balance. Set in the rules; until then any type whose
+// name contains "annual"/"سنوي" counts as annual and "sick"/"مرض" as sick (so "Annual Leave" or Arabic names work).
+const normType = (t) => String(t || '').trim().toLowerCase();
+const asList = (v) => Array.isArray(v) ? v : v && typeof v === 'object' ? Object.values(v) : [];
+export function typeSets(cfg) {
+    const types = asList(cfg.leaveTypes);
+    const pick = (chosen, re, fallback) => {
+        const c = asList(chosen).filter(Boolean);
+        if (c.length) return new Set(c.map(normType));
+        const m = types.filter(t => re.test(t));
+        return new Set((m.length ? m : [fallback]).map(normType));
+    };
+    return { annual: pick(cfg.annualTypes, /annual|سنوي/i, 'Annual'), sick: pick(cfg.sickTypes, /sick|مرض/i, 'Sick') };
+}
+export const isAnnual = (type, cfg) => typeSets(cfg).annual.has(normType(type));
+export const isSick = (type, cfg) => !isAnnual(type, cfg) && typeSets(cfg).sick.has(normType(type));
 /** Balance for one person and one year from their leave records. */
 export function balance(leaves, emp, cfg, year) {
     const y = String(year);
     const inYear = leaves.filter(l => String(l.from || '').startsWith(y));
-    const sum = (type, st) => r2(inYear.filter(l => l.type === type && l.status === st).reduce((s, l) => s + (Number(l.days) || 0), 0));
+    const sum = (test, st) => r2(inYear.filter(l => test(l.type, cfg) && l.status === st).reduce((s, l) => s + (Number(l.days) || 0), 0));
     const ent = entitlement(emp, cfg, year), sick = sickEntitlement(emp, cfg);
-    const used = sum('Annual', 'approved'), pend = sum('Annual', 'pending');
-    return { ent, used, pend, remaining: r2(ent - used), sick, sickUsed: sum('Sick', 'approved'), sickPend: sum('Sick', 'pending'),
-        otherApproved: r2(inYear.filter(l => l.status === 'approved' && l.type !== 'Annual' && l.type !== 'Sick').reduce((s, l) => s + (Number(l.days) || 0), 0)) };
+    const used = sum(isAnnual, 'approved'), pend = sum(isAnnual, 'pending');
+    return { ent, used, pend, remaining: r2(ent - used), sick, sickUsed: sum(isSick, 'approved'), sickPend: sum(isSick, 'pending'),
+        otherApproved: r2(inYear.filter(l => l.status === 'approved' && !isAnnual(l.type, cfg) && !isSick(l.type, cfg)).reduce((s, l) => s + (Number(l.days) || 0), 0)) };
 }
 const aDay = (h) => `${/^(8|11|18)(\.|$)/.test(String(r2(h))) ? 'an' : 'a'} ${fmtH(h)}-hour working day`;
 const isPartial = (l) => l && l.duration === 'partial';
@@ -244,8 +260,8 @@ export function mount(el) {
             if (!running[key]) { const b = balance(LEAVES.filter(l => l.uk === x.uk && l.status === 'approved'), empOf(x.uk), CFG, y); running[key] = { annual: b.remaining, sick: r2(b.sick - b.sickUsed) }; }
             const R = running[key], d = Number(x.days) || 0;
             let before = null, after = null, what = 'Not taken from the annual or sick balance';
-            if (x.type === 'Annual') { before = R.annual; after = r2(R.annual - d); R.annual = after; what = 'Annual leave left'; per[x.id] = { balanceAfter: after, balanceYear: y }; }
-            else if (x.type === 'Sick') { before = R.sick; after = r2(R.sick - d); R.sick = after; what = 'Sick leave left'; per[x.id] = { balanceAfter: after, balanceYear: y }; }
+            if (isAnnual(x.type, CFG)) { before = R.annual; after = r2(R.annual - d); R.annual = after; what = 'Annual leave left'; per[x.id] = { balanceAfter: after, balanceYear: y }; }
+            else if (isSick(x.type, CFG)) { before = R.sick; after = r2(R.sick - d); R.sick = after; what = 'Sick leave left'; per[x.id] = { balanceAfter: after, balanceYear: y }; }
             lines.push(`<tr><td><b>${esc(nameOf(x.uk))}</b></td><td>${esc(x.type)}<div class="muted small">${esc(leaveWhen(x))}</div></td><td class="num">${fmtH(d)}${isPartial(x) ? `<div class="muted small">${fmtH(x.hours)} h</div>` : ''}</td>
                 <td>${before === null ? `<span class="muted small">${what}</span>` : `<span class="small">${what} ${y}:</span> ${fmtH(before)} → <b style="color:${after < 0 ? '#c2272d' : '#16794a'}">${fmtH(after)}</b>`}</td></tr>`);
         });
@@ -413,11 +429,11 @@ export function mount(el) {
                     if (part && f('hourFrom').value && f('hourTo').value && !pl.hours) warn.push('"Hour to" must be after "Hour from".');
                     if (part && pl.hours > (Number(CFG.workHours) || 8)) warn.push(`More than ${aDay(CFG.workHours || 8)}: choose Full day(s).`);
                     if (overlap.length) warn.push(`Overlaps with ${overlap.map(l => `${l.type} ${l.from}→${l.to} (${statusText(l.status)})`).join(', ')}.`);
-                    if (d.type === 'Annual' && days > b.remaining - b.pend) warn.push(`More than the annual balance left (${fmtH(b.remaining - b.pend)} days after pending requests).`);
-                    if (d.type === 'Sick' && days + b.sickUsed + b.sickPend > b.sick) warn.push(`More than the ${fmtH(b.sick)} sick days for the year.`);
+                    if (isAnnual(d.type, CFG) && days > b.remaining - b.pend) warn.push(`More than the annual balance left (${fmtH(b.remaining - b.pend)} days after pending requests).`);
+                    if (isSick(d.type, CFG) && days + b.sickUsed + b.sickPend > b.sick) warn.push(`More than the ${fmtH(b.sick)} sick days for the year.`);
                     mm.el.querySelector('#f__calc').innerHTML = `${part ? `<b style="font-size:18px">${fmtH(pl.hours)} h</b> = <b>${fmtH(days)}</b> working day <span class="muted small">(${fmtH(pl.hours)} ÷ ${fmtH(CFG.workHours || 8)}-hour working day)</span>` : `<b style="font-size:18px">${fmtH(days)}</b> working day${days === 1 ? '' : 's'} <span class="muted small">(weekend and public holidays not counted)</span>`}
-                        ${d.type === 'Annual' ? `<div class="small">Annual balance ${(d.from || todayStr()).slice(0, 4)}: ${fmtH(b.ent)} − ${fmtH(b.used)} used − ${fmtH(b.pend)} pending = <b>${fmtH(b.remaining - b.pend)}</b> left before this request</div>` : ''}
-                        ${d.type === 'Sick' ? `<div class="small">Sick leave: ${fmtH(b.sickUsed)} used, ${fmtH(b.sickPend)} pending of ${fmtH(b.sick)}</div>` : ''}
+                        ${isAnnual(d.type, CFG) ? `<div class="small">Annual balance ${(d.from || todayStr()).slice(0, 4)}: ${fmtH(b.ent)} − ${fmtH(b.used)} used − ${fmtH(b.pend)} pending = <b>${fmtH(b.remaining - b.pend)}</b> left before this request</div>` : ''}
+                        ${isSick(d.type, CFG) ? `<div class="small">Sick leave: ${fmtH(b.sickUsed)} used, ${fmtH(b.sickPend)} pending of ${fmtH(b.sick)}</div>` : ''}
                         ${warn.map(w => `<div class="small" style="color:#a66300">⚠ ${esc(w)}</div>`).join('')}`;
                 };
                 mm.el.querySelector('form').addEventListener('input', recalc);
@@ -441,7 +457,7 @@ export function mount(el) {
                     days = leaveDays(d.from, d.to, d.startHalf, d.endHalf, CFG);
                     if (days <= 0) return 'These dates have no working days (only weekend or public holidays).';
                 }
-                if (!SUPER && !String(d.reason || '').trim() && d.type !== 'Annual') return 'Write a short reason.';
+                if (!SUPER && !String(d.reason || '').trim() && !isAnnual(d.type, CFG)) return 'Write a short reason.';
                 const fileEl = mm.el.querySelector('#lv-file'), file = fileEl && fileEl.files[0];
                 if (file && file.size > MAX_FILE) return 'The attachment is larger than 2 MB.';
                 const removeFile = mm.el.querySelector('#lv-file-remove') && mm.el.querySelector('#lv-file-remove').checked;
@@ -457,9 +473,9 @@ export function mount(el) {
                 };
                 if (SUPER && rec.status !== 'pending' && (isNew || (x && x.status !== rec.status))) { rec.decisionBy = actor(); rec.decisionAt = now; rec.decisionNote = (x && x.decisionNote) || null; }
                 else if (x) { rec.decisionBy = x.decisionBy || null; rec.decisionAt = x.decisionAt || null; rec.decisionNote = x.decisionNote || null; }
-                if (rec.status === 'approved' && (d.type === 'Annual' || d.type === 'Sick')) {
+                if (rec.status === 'approved' && (isAnnual(d.type, CFG) || isSick(d.type, CFG))) {
                     const y = d.from.slice(0, 4), b = balance(LEAVES.filter(l => l.uk === uk && l.status === 'approved' && (!x || l.id !== x.id)), empOf(uk), CFG, y);
-                    rec.balanceAfter = r2((d.type === 'Annual' ? b.remaining : b.sick - b.sickUsed) - (String(d.from).startsWith(y) ? days : 0)); rec.balanceYear = y;
+                    rec.balanceAfter = r2((isAnnual(d.type, CFG) ? b.remaining : b.sick - b.sickUsed) - (String(d.from).startsWith(y) ? days : 0)); rec.balanceYear = y;
                 } else { rec.balanceAfter = null; rec.balanceYear = null; }
                 const upd = {};
                 if (file) {
@@ -729,7 +745,8 @@ export function mount(el) {
                         <div><div class="k">Working day</div><div>${fmtH(CFG.workHours || 8)} hours (partial leave: hours ÷ ${fmtH(CFG.workHours || 8)} = days)</div></div>
                         <div><div class="k">Weekend</div><div>${(CFG.weekend || []).map(d => DAY_NAMES[d]).join(' and ') || 'None'}</div></div>
                         <div><div class="k">Overtime rates</div><div>×${CFG.rateWorking} working days · ×${CFG.rateRest} weekend and holidays</div></div>
-                        <div style="grid-column:1/-1"><div class="k">Leave types</div><div>${CFG.leaveTypes.map(t => badge(t, 'blue')).join(' ')}</div></div></div></div>
+                        <div style="grid-column:1/-1"><div class="k">Leave types</div><div>${CFG.leaveTypes.map(t => badge(t, isAnnual(t, CFG) ? 'green' : isSick(t, CFG) ? 'violet' : 'blue')).join(' ')}</div>
+                            <div class="muted small" style="margin-top:6px"><span style="color:#16a36b">●</span> taken from the annual balance: ${esc(CFG.leaveTypes.filter(t => isAnnual(t, CFG)).join(', ') || 'none')} · <span style="color:#7c5cdb">●</span> from the sick balance: ${esc(CFG.leaveTypes.filter(t => isSick(t, CFG)).join(', ') || 'none')}</div></div></div></div>
                 <div class="card"><div class="card-head"><div><h2>Public holidays</h2><p>Not counted as leave days; overtime on them uses the weekend/holiday rate.</p></div><button class="btn btn-primary btn-sm" id="hol-add">+ Add holiday</button></div>
                     <div class="dt-scroll" style="max-height:340px"><table class="table"><thead><tr><th>Date</th><th>Day</th><th>Holiday</th><th></th></tr></thead><tbody>
                     ${hol.map(h => `<tr><td>${esc(h.date)}</td><td>${esc(DAY_NAMES[new Date(utc(h.date)).getUTCDay()])}</td><td>${esc(h.name)}</td><td class="col-actions">${actBtn('del-hol', '🗑', 'Delete', 'danger').replace('data-act', `data-hol="${esc(h.id)}" data-act`)}</td></tr>`).join('') || '<tr><td colspan="4" class="empty-row">No public holidays yet.</td></tr>'}
@@ -799,14 +816,18 @@ export function mount(el) {
                 { key: 'rateWorking', label: 'Overtime rate, working day', type: 'number', min: 1, step: '0.05', required: true },
                 { key: 'rateRest', label: 'Overtime rate, weekend and holiday', type: 'number', min: 1, step: '0.05', required: true },
                 { key: 'weekend', label: 'Weekend days', type: 'multiselect', options: DAY_NAMES.map((n, i) => ({ value: String(i), label: n })), span: 3 },
-                { key: 'leaveTypes', label: 'Leave types (one per line; "Annual" and "Sick" use the balances)', type: 'textarea', rows: 7, span: 3 }
+                { key: 'leaveTypes', label: 'Leave types (one per line)', type: 'textarea', rows: 7, span: 3 },
+                { key: 'annualTypes', label: 'Taken from the annual balance', type: 'multiselect', options: CFG.leaveTypes.map(t => ({ value: t, label: t })), span: 3, help: 'Save new leave types first, then tick them here.' },
+                { key: 'sickTypes', label: 'Taken from the sick balance', type: 'multiselect', options: CFG.leaveTypes.map(t => ({ value: t, label: t })), span: 3 }
             ],
-            values: { ...CFG, weekend: (CFG.weekend || []).map(String), leaveTypes: CFG.leaveTypes.join('\n') },
+            values: { ...CFG, weekend: (CFG.weekend || []).map(String), leaveTypes: CFG.leaveTypes.join('\n'),
+                annualTypes: CFG.leaveTypes.filter(t => isAnnual(t, CFG)), sickTypes: CFG.leaveTypes.filter(t => isSick(t, CFG)) },
             onSave: async (d) => {
                 const types = [...new Set(String(d.leaveTypes).split('\n').map(s => s.trim()).filter(Boolean))];
                 if (!types.length) return 'Add at least one leave type.';
+                const annualTypes = (d.annualTypes || []).filter(t => types.includes(t)), sickTypes = (d.sickTypes || []).filter(t => types.includes(t) && !annualTypes.includes(t));
                 await update(r(`${base}/config`), { annualDays: Number(d.annualDays), annualSeniorDays: Number(d.annualSeniorDays), seniorYears: Number(d.seniorYears), sickDays: Number(d.sickDays), workHours: Number(d.workHours) || 8,
-                    rateWorking: Number(d.rateWorking), rateRest: Number(d.rateRest), weekend: (d.weekend || []).map(Number), leaveTypes: types });
+                    rateWorking: Number(d.rateWorking), rateRest: Number(d.rateRest), weekend: (d.weekend || []).map(Number), leaveTypes: types, annualTypes, sickTypes });
                 audit(MOD, 'Update', 'Updated leave & overtime rules');
                 toast('Rules saved.');
             }
