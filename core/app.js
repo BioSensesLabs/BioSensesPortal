@@ -7,6 +7,7 @@ import {
 import { esc } from './util.js';
 import { icon } from './icons.js';
 import { toast, formModal } from './ui.js';
+import { hrUpdates } from '../apps/hr/notify.js?v=2026.12.26-1';
 
 // Every app the portal can open. "module" is the permission key used by roles.
 export const APPS = [
@@ -19,7 +20,7 @@ export const APPS = [
     { route: 'communication', module: 'communication', title: 'Communication', icon: icon('communication'), image: 'assets/card-communication.svg',
       description: 'WhatsApp templates in English and Arabic, audiences from Loyalty, a send queue that survives refreshes, and a full message log.', load: () => import('../apps/communication/index.js') },
     { route: 'hr', module: 'hr', title: 'Leaves & Overtime', icon: icon('hr'), image: 'assets/card-hr.svg',
-      description: 'Leave and overtime requests with automatic days, balances, hours and rates, approved by the Super Admin.', load: () => import('../apps/hr/index.js') },
+      description: 'Leave and overtime requests with automatic days, balances, hours and rates, approved by the Super Admin.', load: () => import('../apps/hr/index.js?v=2026.12.26-1') },
     { route: 'review', module: 'review', title: 'Performance Review', icon: icon('review'), image: 'assets/card-review.svg',
       description: '360 reviews on the BioSenses core values: self and peer ratings with justifications, results for the Super Admin.', load: () => import('../apps/review/index.js') },
     { route: 'budget', module: 'budget', title: 'Budget', icon: icon('budget'), image: 'assets/card-budget.svg',
@@ -170,10 +171,13 @@ function renderShell() {
 }
 
 // Super Admin: number of leave and overtime requests waiting for approval, shown on the menu item.
-let approvalWatch = null;
+// Everyone else: number of updates on their own requests (approved, rejected, paid…) since they last opened Leaves & Overtime,
+// with a message once after signing in.
+let approvalWatch = null, updatesToldFor = '';
 function watchApprovals() {
     approvalWatch && approvalWatch.forEach(u => u()); approvalWatch = null;
-    if (!isSuperAdmin() || !root.querySelector('#nav a[data-route="hr"]')) return;
+    if (!root.querySelector('#nav a[data-route="hr"]')) return;
+    if (!isSuperAdmin()) return watchMyUpdates();
     const counts = { leaves: 0, overtime: 0 };
     const paint = () => {
         const a = root.querySelector('#nav a[data-route="hr"]'); if (!a) return;
@@ -184,6 +188,28 @@ function watchApprovals() {
     };
     const count = (v) => Object.values(v || {}).reduce((s, recs) => s + Object.values(recs || {}).filter(x => x && x.status === 'pending').length, 0);
     approvalWatch = ['leaves', 'overtime'].map(k => onValue(r(`apps/hr/${k}`), s => { counts[k] = count(s.val()); paint(); }, () => {}));
+}
+
+function watchMyUpdates() {
+    const me = session.user && session.user.key, name = session.user && session.user.username;
+    if (!me) return;
+    const data = { leaves: null, overtime: null, seen: null };
+    const paint = () => {
+        if (data.leaves === null || data.overtime === null || data.seen === null) return;
+        const ups = hrUpdates(data.leaves, data.overtime, data.seen, name), n = ups.length;
+        const a = root.querySelector('#nav a[data-route="hr"]'); if (!a) return;
+        let b = a.querySelector('.nav-badge');
+        if (!n) { if (b) b.remove(); return; }
+        if (!b) { b = document.createElement('span'); b.className = 'nav-badge nav-badge-info'; a.appendChild(b); }
+        b.textContent = n; b.title = `${n} update${n === 1 ? '' : 's'} on your leave and overtime requests`;
+        // once per sign-in, and not while the person is already looking at Leaves & Overtime
+        if (updatesToldFor !== me && !location.hash.startsWith('#/hr')) {
+            updatesToldFor = me;
+            toast(n === 1 ? `${ups[0].title}: ${ups[0].text}. Open Leaves & Overtime for details.` : `You have ${n} updates on your leave and overtime requests (latest: ${ups[0].title.toLowerCase()}). Open Leaves & Overtime to see them.`, 'info', 9000);
+        }
+    };
+    const on = (path, key, empty) => onValue(r(path), s => { data[key] = s.val() || empty; paint(); }, () => { data[key] = empty; paint(); });
+    approvalWatch = [on(`apps/hr/leaves/${me}`, 'leaves', {}), on(`apps/hr/overtime/${me}`, 'overtime', {}), on(`apps/hr/seen/${me}`, 'seen', 0)];
 }
 
 function changeOwnPassword() {

@@ -9,6 +9,7 @@ import { esc, todayStr, objToList, fmtDateTime, fmtMoney, num, byText, downloadB
 import { toast, confirmBox, formModal, modal, tabBar, pageHeader, statCards, badge } from '../../core/ui.js';
 import { openImport } from '../../core/importer.js';
 import { audit } from '../../core/store.js';
+import { hrUpdates } from './notify.js?v=2026.12.26-1';
 
 const MOD = 'Leaves & Overtime';
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -16,8 +17,13 @@ export const HR_DEFAULTS = {
     leaveTypes: ['Annual', 'Sick', 'Emergency', 'Unpaid', 'Maternity', 'Paternity', 'Other'],
     weekend: [5, 6],            // Friday and Saturday
     annualDays: 14, annualSeniorDays: 21, seniorYears: 5, sickDays: 14,
-    rateWorking: 1.25, rateRest: 1.5, holidays: {}
+    rateWorking: 1.25, rateRest: 1.5, holidays: {},
+    workHours: 8                // a working day, for partial (hourly) leaves
 };
+// Payment of approved overtime (Super Admin): every approval starts as Pending payment.
+const PAY = { pending: ['Pending', 'amber'], paid: ['Paid', 'green'], cancelled: ['Cancelled', 'gray'] };
+const payOf = (o) => o.status === 'approved' ? (PAY[o.payStatus] ? o.payStatus : 'pending') : '';
+const payBadge = (o) => { const p = payOf(o); return p ? badge(PAY[p][0], PAY[p][1]) : '<span class="muted small">—</span>'; };
 const STATUS = { pending: ['Pending', 'amber'], approved: ['Approved', 'green'], rejected: ['Rejected', 'red'], cancelled: ['Cancelled', 'gray'] };
 const statusBadge = (s) => badge((STATUS[s] || [s || '—'])[0], (STATUS[s] || [, 'gray'])[1]);
 const statusText = (s) => (STATUS[s] || [s || ''])[0];
@@ -48,7 +54,15 @@ export function leaveDays(from, to, startHalf, endHalf, cfg) {
     }
     return n;
 }
-const toMin = (hhmm) => { const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : null; };
+/** Partial-day leave: hours between two times on one working day, and the share of a working day. */
+export function partialLeave(date, hourFrom, hourTo, cfg) {
+    const a = toMin(hourFrom), b = toMin(hourTo);
+    if (!date || a === null || b === null || b <= a) return { hours: 0, days: 0 };
+    const hours = r2((b - a) / 60), wh = Number(cfg.workHours) || 8;
+    if (dayKind(date, cfg) !== 'Working day') return { hours, days: 0 };
+    return { hours, days: Math.round(hours / wh * 10000) / 10000 };
+}
+function toMin(hhmm) { const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || '')); return m ? Number(m[1]) * 60 + Number(m[2]) : null; }
 /** Overtime hours (past midnight allowed), day type, rate and paid-equivalent hours. */
 export function overtimeCalc(date, start, end, breakMin, cfg, rateOverride) {
     const a = toMin(start), b = toMin(end);
@@ -81,6 +95,9 @@ export function balance(leaves, emp, cfg, year) {
     return { ent, used, pend, remaining: r2(ent - used), sick, sickUsed: sum('Sick', 'approved'), sickPend: sum('Sick', 'pending'),
         otherApproved: r2(inYear.filter(l => l.status === 'approved' && l.type !== 'Annual' && l.type !== 'Sick').reduce((s, l) => s + (Number(l.days) || 0), 0)) };
 }
+const aDay = (h) => `${/^(8|11|18)(\.|$)/.test(String(r2(h))) ? 'an' : 'a'} ${fmtH(h)}-hour working day`;
+const isPartial = (l) => l && l.duration === 'partial';
+const leaveWhen = (l) => isPartial(l) ? `${l.from} · ${l.hourFrom}–${l.hourTo}` : `${l.from}${l.startHalf ? ' (from midday)' : ''} → ${l.to}${l.endHalf ? ' (until midday)' : ''}`;
 const excelTime = (v) => {
     if (typeof v === 'number' && v >= 0 && v < 1) { const m = Math.round(v * 1440); return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; }
     const m = /(\d{1,2})[:.](\d{2})/.exec(String(v || '')); return m ? `${m[1].padStart(2, '0')}:${m[2]}` : '';
@@ -99,7 +116,7 @@ export function mount(el) {
     let year = new Date().getFullYear();
 
     el.innerHTML = `${pageHeader({ title: 'Leaves & Overtime', subtitle: SUPER ? 'Everyone\'s requests, approvals, balances and settings' : 'Your leave and overtime requests', icon: '🗓️' })}
-        <div id="hr-stats"></div><div id="hr-tabs"></div><div id="hr-body"></div>`;
+        <div id="hr-updates"></div><div id="hr-stats"></div><div id="hr-tabs"></div><div id="hr-body"></div>`;
     $('#hr-tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (b) { tab = b.dataset.tab; render(); } });
 
     const flat = (v, ukFixed) => {
@@ -109,13 +126,40 @@ export function mount(el) {
     };
     const nameOf = (uk) => { const u = USERS.find(x => x.id === uk); return (u && u.username) || (uk === me ? myName : uk); };
     const empOf = (uk) => EMP[uk] || {};
-    const refresh = () => { renderStats(); renderTabsBar(); if (table) table.setRows(tab === 'leaves' ? LEAVES : tab === 'overtime' ? OT : employeeRows()); };
+    const refresh = () => { checkUpdates(); renderStats(); renderTabsBar(); if (table) table.setRows(tab === 'leaves' ? LEAVES : tab === 'overtime' ? OT : employeeRows()); };
+
+    // ---------- Updates on my own requests (not for the Super Admin, who makes the decisions) ----------
+    // Shows what was decided or paid since the person last opened this app, highlights those rows,
+    // then records "seen" so the number on the menu clears.
+    let UPD = [], NEW = new Set(), seenMark = null, loaded = { leaves: false, overtime: false }, hideUpd = false;
+    if (!SUPER) get(r(`${base}/seen/${me}`)).then(s => { seenMark = Number(s.val()) || 0; checkUpdates(); }).catch(() => { seenMark = 0; checkUpdates(); });
+    function checkUpdates() {
+        if (SUPER || seenMark === null || !loaded.leaves || !loaded.overtime) return;
+        const asObj = (xs) => Object.fromEntries(xs.map(x => [x.id, x]));
+        const fresh = hrUpdates(asObj(LEAVES), asObj(OT), seenMark, myName).filter(u => !UPD.some(x => x.kind === u.kind && x.id === u.id && x.at === u.at));
+        if (!fresh.length) return;
+        const firstTime = !UPD.length && !hideUpd;
+        UPD = [...fresh, ...UPD]; fresh.forEach(u => NEW.add(u.kind + ':' + u.id)); hideUpd = false;
+        if (!firstTime) toast(`${fresh[0].title}: ${fresh[0].text}`, 'info', 7000);
+        seenMark = Math.max(Date.now(), ...fresh.map(u => Number(u.at) || 0));
+        set(r(`${base}/seen/${me}`), seenMark).catch(() => {});
+        paintUpdates();
+    }
+    function paintUpdates() {
+        const box = $('#hr-updates'); if (!box) return;
+        if (SUPER || hideUpd || !UPD.length) { box.innerHTML = ''; return; }
+        box.innerHTML = `<div class="card hr-updates"><div class="card-head"><div><h2>Updates on your requests</h2><p>Decided or paid since you last opened Leaves &amp; Overtime. They are highlighted in the lists below.</p></div><button class="icon-btn" data-upd-close title="Hide">✕</button></div>
+            <ul>${UPD.map(u => `<li data-upd="${esc(u.kind)}">${badge(u.tone === 'green' ? '✓' : u.tone === 'red' ? '✕' : '•', u.tone)}<div><b>${esc(u.title)}</b><div class="muted small">${esc(u.text)}</div></div><span class="when">${esc(fmtDateTime(u.at))}</span></li>`).join('')}</ul></div>`;
+        box.querySelector('[data-upd-close]').addEventListener('click', () => { hideUpd = true; paintUpdates(); });
+        box.querySelectorAll('[data-upd]').forEach(li => li.addEventListener('click', () => { const k = li.dataset.upd; if (tabs.some(t => t[0] === k) && tab !== k) { tab = k; render(); } }));
+    }
+    const isNew = (kind) => (x) => NEW.has(kind + ':' + x.id) ? 'row-new' : '';
 
     const unsubs = [
         onValue(r(base + '/config'), s => { CFG = { ...HR_DEFAULTS, ...(s.val() || {}) }; if (!Array.isArray(CFG.weekend)) CFG.weekend = Object.values(CFG.weekend || {}).map(Number); if (!Array.isArray(CFG.leaveTypes)) CFG.leaveTypes = Object.values(CFG.leaveTypes || {}); refresh(); if (tab === 'settings') render(); }),
         onValue(r(SUPER ? base + '/employees' : `${base}/employees/${me}`), s => { EMP = SUPER ? (s.val() || {}) : { [me]: s.val() || {} }; refresh(); }, () => {}),
-        onValue(r(SUPER ? base + '/leaves' : `${base}/leaves/${me}`), s => { LEAVES = flat(s.val(), SUPER ? null : me); refresh(); }),
-        onValue(r(SUPER ? base + '/overtime' : `${base}/overtime/${me}`), s => { OT = flat(s.val(), SUPER ? null : me); refresh(); })
+        onValue(r(SUPER ? base + '/leaves' : `${base}/leaves/${me}`), s => { LEAVES = flat(s.val(), SUPER ? null : me); loaded.leaves = true; refresh(); }),
+        onValue(r(SUPER ? base + '/overtime' : `${base}/overtime/${me}`), s => { OT = flat(s.val(), SUPER ? null : me); loaded.overtime = true; refresh(); })
     ];
     if (SUPER) unsubs.push(onValue(r('users'), s => { USERS = objToList(s.val()); refresh(); }, () => {}));
 
@@ -149,7 +193,11 @@ export function mount(el) {
             const appr = OT.filter(o => o.status === 'approved');
             const mo = appr.filter(o => String(o.date).startsWith(month)), yr = appr.filter(o => String(o.date).startsWith(y));
             const amt = mo.reduce((s, o) => s + (Number(o.amount) || 0), 0);
+            const toPay = OT.filter(o => payOf(o) === 'pending'), paidY = OT.filter(o => payOf(o) === 'paid' && String(o.paidAt || o.date).startsWith(y));
+            const sumAmt = (xs) => xs.reduce((s, o) => s + (Number(o.amount) || 0), 0);
             $('#hr-stats').innerHTML = statCards([
+                { label: SUPER ? 'Overtime to pay' : 'Overtime to be paid', value: fmtMoney(sumAmt(toPay)), sub: `${toPay.length} approved, payment Pending`, tone: toPay.length ? 'red' : 'gray' },
+                { label: `Overtime paid ${y}`, value: fmtMoney(sumAmt(paidY)), sub: `${paidY.length} records`, tone: 'green' },
                 { label: 'Approved hours this month', value: fmtH(mo.reduce((s, o) => s + (Number(o.hours) || 0), 0)), tone: 'blue' },
                 { label: 'Paid-equivalent hours this month', value: fmtH(mo.reduce((s, o) => s + (Number(o.equiv) || 0), 0)), sub: amt ? `Amount ${fmtMoney(amt)}` : 'Hours × rate', tone: 'green' },
                 { label: SUPER ? 'Waiting for your approval' : 'Waiting for approval', value: OT.filter(o => o.status === 'pending').length, tone: 'amber' },
@@ -171,26 +219,70 @@ export function mount(el) {
     const ownerCanChange = (x) => mine(x) && x.status === 'pending';
     async function decide(kind, rows, status) {
         const label = kind === 'leaves' ? 'leave' : 'overtime';
+        rows = rows.filter(x => x.status === 'pending');
+        if (!rows.length) return toast('Only pending requests can be decided.', 'warn');
         const title = `${status === 'approved' ? 'Approve' : 'Reject'} ${rows.length > 1 ? rows.length + ' requests' : label + ' request of ' + nameOf(rows[0].uk)}`;
-        const note = await noteDialog(title, status === 'approved' ? 'Approve' : 'Reject', status === 'rejected');
+        // What approval does: leave balances after it, or the overtime amount to pay.
+        const effect = status === 'approved' ? (kind === 'leaves' ? leaveEffect(rows) : overtimeEffect(rows)) : null;
+        const note = await noteDialog(title, status === 'approved' ? 'Approve' : 'Reject', status === 'rejected', effect ? effect.html : '');
         if (note === null) return;
         const upd = {}, now = Date.now();
-        rows.filter(x => x.status === 'pending').forEach(x => {
+        rows.forEach(x => {
             const p = `${base}/${kind}/${x.uk}/${x.id}`;
             upd[p + '/status'] = status; upd[p + '/decisionBy'] = actor(); upd[p + '/decisionAt'] = now; upd[p + '/decisionNote'] = note || null; upd[p + '/updatedAt'] = now;
+            if (effect && effect.per[x.id]) Object.entries(effect.per[x.id]).forEach(([k, v]) => { upd[p + '/' + k] = v; });
         });
-        if (!Object.keys(upd).length) return toast('Only pending requests can be decided.', 'warn');
         await update(r('/'), upd);
-        audit(MOD, status === 'approved' ? 'Approve' : 'Reject', `${status === 'approved' ? 'Approved' : 'Rejected'} ${rows.length} ${label} request(s): ${rows.map(x => nameOf(x.uk) + ' ' + (x.from || x.date)).join(', ')}${note ? ' · ' + note : ''}`);
-        toast(status === 'approved' ? 'Approved.' : 'Rejected.');
+        audit(MOD, status === 'approved' ? 'Approve' : 'Reject', `${status === 'approved' ? 'Approved' : 'Rejected'} ${rows.length} ${label} request(s): ${rows.map(x => nameOf(x.uk) + ' ' + (x.from || x.date)).join(', ')}${effect && effect.summary ? ' · ' + effect.summary : ''}${note ? ' · ' + note : ''}`);
+        toast(status === 'approved' ? (effect && effect.toast ? effect.toast : 'Approved.') : 'Rejected.', 'ok', 5000);
+    }
+    /** Leave approval: annual / sick balance of each person before and after (several requests of one person add up). */
+    function leaveEffect(rows) {
+        const per = {}, lines = [], running = {};
+        rows.slice().sort((a, b) => byText(a.from, b.from)).forEach(x => {
+            const y = String(x.from || todayStr()).slice(0, 4), key = x.uk + '|' + y;
+            if (!running[key]) { const b = balance(LEAVES.filter(l => l.uk === x.uk && l.status === 'approved'), empOf(x.uk), CFG, y); running[key] = { annual: b.remaining, sick: r2(b.sick - b.sickUsed) }; }
+            const R = running[key], d = Number(x.days) || 0;
+            let before = null, after = null, what = 'Not taken from the annual or sick balance';
+            if (x.type === 'Annual') { before = R.annual; after = r2(R.annual - d); R.annual = after; what = 'Annual leave left'; per[x.id] = { balanceAfter: after, balanceYear: y }; }
+            else if (x.type === 'Sick') { before = R.sick; after = r2(R.sick - d); R.sick = after; what = 'Sick leave left'; per[x.id] = { balanceAfter: after, balanceYear: y }; }
+            lines.push(`<tr><td><b>${esc(nameOf(x.uk))}</b></td><td>${esc(x.type)}<div class="muted small">${esc(leaveWhen(x))}</div></td><td class="num">${fmtH(d)}${isPartial(x) ? `<div class="muted small">${fmtH(x.hours)} h</div>` : ''}</td>
+                <td>${before === null ? `<span class="muted small">${what}</span>` : `<span class="small">${what} ${y}:</span> ${fmtH(before)} → <b style="color:${after < 0 ? '#c2272d' : '#16794a'}">${fmtH(after)}</b>`}</td></tr>`);
+        });
+        const neg = Object.values(per).some(p => p.balanceAfter < 0);
+        return { per, summary: Object.entries(per).map(([id, p]) => { const x = rows.find(r => r.id === id); return `${nameOf(x.uk)} ${x.type.toLowerCase()} left ${fmtH(p.balanceAfter)}`; }).join(', '),
+            toast: Object.keys(per).length === 1 ? `Approved. ${(() => { const [id, p] = Object.entries(per)[0]; const x = rows.find(r => r.id === id); return `${nameOf(x.uk)} has ${fmtH(p.balanceAfter)} ${x.type.toLowerCase()} days left in ${p.balanceYear}.`; })()}` : 'Approved. Balances updated.',
+            html: `<div class="small b" style="margin-bottom:6px">Balances after approval</div><div class="dt-scroll"><table class="table"><thead><tr><th>Employee</th><th>Leave</th><th class="num">Days</th><th>Balance</th></tr></thead><tbody>${lines.join('')}</tbody></table></div>
+                ${neg ? '<div class="small" style="color:#a66300;margin-top:6px">⚠ A balance goes below zero.</div>' : ''}` };
+    }
+    /** Overtime approval: amount = paid-equivalent hours × the person's hourly rate today; payment starts as Pending. */
+    function overtimeEffect(rows) {
+        const per = {}, lines = [], byUser = {};
+        let total = 0, missing = 0;
+        rows.forEach(x => {
+            const hr = Number(empOf(x.uk).hourlyRate) || 0;
+            const amount = hr ? Math.round((Number(x.equiv) || 0) * hr * 1000) / 1000 : null;
+            per[x.id] = { hourlyRate: hr || null, amount, payStatus: 'pending', paidAt: null, payRef: null };
+            if (amount) { total += amount; byUser[x.uk] = (byUser[x.uk] || 0) + amount; } else missing++;
+            lines.push(`<tr><td><b>${esc(nameOf(x.uk))}</b></td><td>${esc(x.date)}<div class="muted small">${esc(x.start)}–${esc(x.end)}</div></td><td class="num">${fmtH(x.hours)} h × ${fmtH(x.rate)}</td><td class="num">${fmtH(x.equiv)} h</td>
+                <td class="num">${hr ? esc(fmtMoney(hr, false)) : '<span class="muted small">not set</span>'}</td><td class="num"><b>${amount ? esc(fmtMoney(amount, false)) : '—'}</b></td></tr>`);
+        });
+        // what each person will then be owed in total (approved, payment still pending)
+        const owed = Object.keys(byUser).map(uk => { const before = OT.filter(o => o.uk === uk && payOf(o) === 'pending').reduce((s, o) => s + (Number(o.amount) || 0), 0); return `${esc(nameOf(uk))}: <b>${esc(fmtMoney(before + byUser[uk]))}</b>`; });
+        return { per, summary: `amount ${fmtMoney(total)}`, toast: total ? `Approved. ${fmtMoney(total)} added to overtime to pay (payment status Pending).` : 'Approved.',
+            html: `<div class="small b" style="margin-bottom:6px">Overtime amount (JOD)</div><div class="dt-scroll"><table class="table"><thead><tr><th>Employee</th><th>Date</th><th class="num">Hours × rate</th><th class="num">Paid-equivalent</th><th class="num">Hourly rate</th><th class="num">Amount</th></tr></thead><tbody>${lines.join('')}
+                <tr><td colspan="5"><b>Total to pay</b></td><td class="num"><b>${esc(fmtMoney(total, false))}</b></td></tr></tbody></table></div>
+                ${owed.length ? `<div class="small" style="margin-top:6px">Overtime to pay after this approval — ${owed.join(' · ')}</div>` : ''}
+                ${missing ? `<div class="small" style="color:#a66300;margin-top:6px">⚠ ${missing} request(s) have no hourly rate, so no amount. Set it in Balances & settings.</div>` : ''}
+                <div class="muted small" style="margin-top:6px">Payment status starts as <b>Pending</b>; mark it Paid or Cancelled from the Overtime list.</div>` };
     }
     // Asks for the decision comment; resolves to the text, or null if closed.
-    function noteDialog(title, okLabel, required) {
+    function noteDialog(title, okLabel, required, infoHtml = '') {
         return new Promise(resolve => {
             let done = false;
             const m = modal({
-                title, size: 'sm',
-                body: `<div class="field"><label>${required ? 'Reason (the person sees it) <span class="req">*</span>' : 'Comment (optional, the person sees it)'}</label><textarea rows="3" data-note></textarea></div><div class="form-error" hidden></div>`,
+                title, size: infoHtml ? 'lg' : 'sm',
+                body: `${infoHtml ? `<div style="margin-bottom:12px">${infoHtml}</div>` : ''}<div class="field"><label>${required ? 'Reason (the person sees it) <span class="req">*</span>' : 'Comment (optional, the person sees it)'}</label><textarea rows="3" data-note></textarea></div><div class="form-error" hidden></div>`,
                 footer: `<button class="btn btn-ghost" data-close>Cancel</button><button class="btn ${okLabel === 'Reject' ? 'btn-danger' : 'btn-success'}" data-ok>${esc(okLabel)}</button>`,
                 onClose: () => { if (!done) resolve(null); }
             });
@@ -223,13 +315,15 @@ export function mount(el) {
         table = new DataTable($('#lv-table'), {
             exportName: SUPER ? 'Leaves_all' : 'My_leaves', sheetName: 'Leaves', initialSort: { key: 'from', dir: 'desc' }, searchPlaceholder: 'Search reason, type, name…',
             selectable: SUPER, bulkActions: SUPER ? [{ key: 'approve', label: 'Approve selected', tone: 'success' }, { key: 'reject', label: 'Reject selected', tone: 'danger' }] : [],
-            onBulk: (k, rows) => decide('leaves', rows, k === 'approve' ? 'approved' : 'rejected'),
+            onBulk: (k, rows) => decide('leaves', rows, k === 'approve' ? 'approved' : 'rejected'), rowClass: isNew('leaves'),
             columns: [
                 { key: 'employee', label: 'Employee', hidden: !SUPER, filter: SUPER, filterLabel: 'All employees', value: x => nameOf(x.uk), render: x => `<b>${esc(nameOf(x.uk))}</b>` },
-                { key: 'type', label: 'Type', filter: true, filterLabel: 'All types', render: x => `${esc(x.type)}${x.startHalf || x.endHalf ? ' <span class="muted small">½</span>' : ''}` },
-                { key: 'from', label: 'From', filter: 'range', render: x => `${esc(x.from)}${x.startHalf ? '<div class="muted small">from midday</div>' : ''}` },
-                { key: 'to', label: 'To', render: x => `${esc(x.to)}${x.endHalf ? '<div class="muted small">until midday</div>' : ''}` },
-                { key: 'days', label: 'Days', type: 'number', sum: true, render: x => `<b>${fmtH(x.days)}</b>` },
+                { key: 'type', label: 'Type', filter: true, filterLabel: 'All types', render: x => `${esc(x.type)}${isPartial(x) ? ' <span class="muted small">partial</span>' : x.startHalf || x.endHalf ? ' <span class="muted small">½</span>' : ''}` },
+                { key: 'duration', label: 'Duration', filter: true, filterLabel: 'Full and partial', value: x => isPartial(x) ? 'Partial day' : 'Full day(s)', hidden: true },
+                { key: 'from', label: 'From', filter: 'range', render: x => `${esc(x.from)}${isPartial(x) ? `<div class="muted small">${esc(x.hourFrom)}–${esc(x.hourTo)}</div>` : x.startHalf ? '<div class="muted small">from midday</div>' : ''}` },
+                { key: 'to', label: 'To', render: x => isPartial(x) ? '<span class="muted small">same day</span>' : `${esc(x.to)}${x.endHalf ? '<div class="muted small">until midday</div>' : ''}` },
+                { key: 'days', label: 'Days', type: 'number', sum: true, render: x => `<b>${fmtH(x.days)}</b>${isPartial(x) ? `<div class="muted small">${fmtH(x.hours)} h</div>` : ''}` },
+                { key: 'balanceAfter', label: 'Balance after approval', type: 'number', value: x => x.balanceAfter ?? '', render: x => x.status === 'approved' && x.balanceAfter !== undefined && x.balanceAfter !== null ? `<b style="color:${x.balanceAfter < 0 ? '#c2272d' : 'inherit'}">${fmtH(x.balanceAfter)}</b><div class="muted small">${esc(x.type)} left ${esc(x.balanceYear || '')}</div>` : '<span class="muted small">—</span>' },
                 { key: 'status', label: 'Status', filter: true, filterLabel: 'All statuses', value: x => statusText(x.status), render: x => statusBadge(x.status) },
                 { key: 'reason', label: 'Reason', tdClass: 'wide', render: x => `<span class="small">${esc((x.reason || '').slice(0, 120))}</span>${x.file ? ` <button class="btn btn-link btn-sm" data-act="file">📎 ${esc(x.file.name || 'file')}</button>` : ''}` },
                 { key: 'decision', label: 'Decision', value: x => [x.decisionBy, x.decisionNote].filter(Boolean).join(' · '), render: decisionCell },
@@ -268,8 +362,9 @@ export function mount(el) {
         modal({
             title: `${x.type} leave · ${nameOf(x.uk)}`, size: 'md',
             body: `<div class="kv">
-                <div><div class="k">Dates</div><div>${esc(x.from)}${x.startHalf ? ' (from midday)' : ''} → ${esc(x.to)}${x.endHalf ? ' (until midday)' : ''}</div></div>
-                <div><div class="k">Working days</div><div><b>${fmtH(x.days)}</b></div></div>
+                <div><div class="k">${isPartial(x) ? 'Date and hours' : 'Dates'}</div><div>${esc(leaveWhen(x))}</div></div>
+                <div><div class="k">Working days</div><div><b>${fmtH(x.days)}</b>${isPartial(x) ? ` <span class="muted small">(${fmtH(x.hours)} h of ${aDay(CFG.workHours || 8)})</span>` : ''}</div></div>
+                ${x.status === 'approved' && x.balanceAfter !== undefined && x.balanceAfter !== null ? `<div><div class="k">${esc(x.type)} left after approval</div><div><b>${fmtH(x.balanceAfter)}</b> (${esc(x.balanceYear || '')})</div></div>` : ''}
                 <div><div class="k">Status</div><div>${statusBadge(x.status)}</div></div>
                 <div><div class="k">Decided by</div><div>${esc(x.decisionBy || '—')}${x.decisionAt ? ' · ' + esc(fmtDateTime(x.decisionAt)) : ''}</div></div></div>
                 ${x.decisionNote ? `<div class="notice" style="margin-top:12px"><b>Comment:</b> ${esc(x.decisionNote)}</div>` : ''}
@@ -282,33 +377,45 @@ export function mount(el) {
             ...(SUPER ? [{ key: 'uk', label: 'Employee', type: 'select', options: employeeOptions(), required: true, span: 2, default: me }] : []),
             ...(SUPER ? [{ key: 'status', label: 'Status', type: 'select', options: Object.entries(STATUS).map(([v, [l]]) => ({ value: v, label: l })), required: true, default: 'approved', help: 'Leaves you enter are approved straight away unless you choose otherwise.' }] : []),
             { key: 'type', label: 'Leave type', type: 'select', options: CFG.leaveTypes, required: true, default: CFG.leaveTypes[0] },
+            { key: 'duration', label: 'Duration', type: 'select', required: true, default: 'full', options: [{ value: 'full', label: 'Full day(s)' }, { value: 'partial', label: 'Partial day (hours)' }] },
             { key: 'from', label: 'First day', type: 'date', required: true, default: todayStr() },
-            { key: 'to', label: 'Last day', type: 'date', required: true, default: todayStr() },
-            { key: 'startHalf', label: 'First day starts at midday (half day)', type: 'checkbox' },
-            { key: 'endHalf', label: 'Last day ends at midday (half day)', type: 'checkbox' },
+            { key: 'to', label: 'Last day', type: 'date', default: todayStr() },
+            { key: 'hourFrom', label: 'Hour from', type: 'time' },
+            { key: 'hourTo', label: 'Hour to', type: 'time' },
+            // half days: only kept for leaves saved that way before; new partial leaves use the hours above
+            ...(x && (x.startHalf || x.endHalf) ? [{ key: 'startHalf', label: 'First day starts at midday (half day)', type: 'checkbox' }, { key: 'endHalf', label: 'Last day ends at midday (half day)', type: 'checkbox' }] : []),
             { key: '_calc', label: 'Calculated', type: 'static', span: 3, html: '' },
             { key: 'reason', label: 'Reason / details', type: 'textarea', rows: 4, span: 3 },
             { key: '_file', label: 'Attachment (optional, e.g. medical report; up to 2 MB)', type: 'static', span: 3, html: `<input type="file" id="lv-file">${x && x.file ? `<div class="muted small">Current: ${esc(x.file.name)} <label class="check"><input type="checkbox" id="lv-file-remove"> remove</label></div>` : ''}` }
         ];
         const m = formModal({
             title: isNew ? 'New leave request' : `Edit leave · ${nameOf(x.uk)}`, size: 'lg', fields,
-            values: x ? { ...x } : { uk: me, status: 'approved' },
+            values: x ? { ...x, duration: isPartial(x) ? 'partial' : 'full' } : { uk: me, status: 'approved', duration: 'full', hourFrom: '09:00', hourTo: '11:00' },
             saveLabel: isNew && !SUPER ? 'Send request' : 'Save',
             onOpen: (mm) => {
                 const recalc = () => {
                     const f = (k) => mm.el.querySelector(`[name="${k}"]`);
                     const uk = SUPER ? f('uk').value : me;
-                    const d = { type: f('type').value, from: f('from').value, to: f('to').value, startHalf: f('startHalf').checked, endHalf: f('endHalf').checked };
-                    const days = leaveDays(d.from, d.to, d.startHalf, d.endHalf, CFG);
+                    const part = f('duration').value === 'partial';
+                    // show the right inputs for Full day(s) or Partial day
+                    const show = (k, on) => { const w = mm.el.querySelector(`[data-field="${k}"]`); if (w) w.style.display = on ? '' : 'none'; };
+                    show('to', !part); show('hourFrom', part); show('hourTo', part); show('startHalf', !part); show('endHalf', !part);
+                    const fl = mm.el.querySelector('[data-field="from"] label'); if (fl) fl.firstChild.nodeValue = part ? 'Date ' : 'First day ';
+                    const d = { type: f('type').value, from: f('from').value, to: part ? f('from').value : f('to').value, startHalf: !part && !!(f('startHalf') && f('startHalf').checked), endHalf: !part && !!(f('endHalf') && f('endHalf').checked) };
+                    const pl = part ? partialLeave(d.from, f('hourFrom').value, f('hourTo').value, CFG) : null;
+                    const days = part ? pl.days : leaveDays(d.from, d.to, d.startHalf, d.endHalf, CFG);
                     const others = LEAVES.filter(l => l.uk === uk && (!x || l.id !== x.id));
                     const b = balance(others, empOf(uk), CFG, (d.from || todayStr()).slice(0, 4));
                     const overlap = others.filter(l => ['pending', 'approved'].includes(l.status) && l.from <= d.to && l.to >= d.from);
                     const warn = [];
-                    if (d.to && d.from && d.to < d.from) warn.push('The last day is before the first day.');
+                    if (!part && d.to && d.from && d.to < d.from) warn.push('The last day is before the first day.');
+                    if (part && d.from && dayKind(d.from, CFG) !== 'Working day') warn.push(`${d.from} is a ${dayKind(d.from, CFG).toLowerCase()}, not a working day.`);
+                    if (part && f('hourFrom').value && f('hourTo').value && !pl.hours) warn.push('"Hour to" must be after "Hour from".');
+                    if (part && pl.hours > (Number(CFG.workHours) || 8)) warn.push(`More than ${aDay(CFG.workHours || 8)}: choose Full day(s).`);
                     if (overlap.length) warn.push(`Overlaps with ${overlap.map(l => `${l.type} ${l.from}→${l.to} (${statusText(l.status)})`).join(', ')}.`);
                     if (d.type === 'Annual' && days > b.remaining - b.pend) warn.push(`More than the annual balance left (${fmtH(b.remaining - b.pend)} days after pending requests).`);
                     if (d.type === 'Sick' && days + b.sickUsed + b.sickPend > b.sick) warn.push(`More than the ${fmtH(b.sick)} sick days for the year.`);
-                    mm.el.querySelector('#f__calc').innerHTML = `<b style="font-size:18px">${fmtH(days)}</b> working day${days === 1 ? '' : 's'} <span class="muted small">(weekend and public holidays not counted)</span>
+                    mm.el.querySelector('#f__calc').innerHTML = `${part ? `<b style="font-size:18px">${fmtH(pl.hours)} h</b> = <b>${fmtH(days)}</b> working day <span class="muted small">(${fmtH(pl.hours)} ÷ ${fmtH(CFG.workHours || 8)}-hour working day)</span>` : `<b style="font-size:18px">${fmtH(days)}</b> working day${days === 1 ? '' : 's'} <span class="muted small">(weekend and public holidays not counted)</span>`}
                         ${d.type === 'Annual' ? `<div class="small">Annual balance ${(d.from || todayStr()).slice(0, 4)}: ${fmtH(b.ent)} − ${fmtH(b.used)} used − ${fmtH(b.pend)} pending = <b>${fmtH(b.remaining - b.pend)}</b> left before this request</div>` : ''}
                         ${d.type === 'Sick' ? `<div class="small">Sick leave: ${fmtH(b.sickUsed)} used, ${fmtH(b.sickPend)} pending of ${fmtH(b.sick)}</div>` : ''}
                         ${warn.map(w => `<div class="small" style="color:#a66300">⚠ ${esc(w)}</div>`).join('')}`;
@@ -319,9 +426,21 @@ export function mount(el) {
             },
             onSave: async (d, mm) => {
                 const uk = SUPER ? d.uk : me;
-                if (d.to < d.from) return 'The last day is before the first day.';
-                const days = leaveDays(d.from, d.to, d.startHalf, d.endHalf, CFG);
-                if (days <= 0) return 'These dates have no working days (only weekend or public holidays).';
+                const part = d.duration === 'partial';
+                let days, pl = null;
+                if (part) {
+                    if (!d.hourFrom || !d.hourTo) return 'Enter the hour from and the hour to.';
+                    pl = partialLeave(d.from, d.hourFrom, d.hourTo, CFG);
+                    if (!pl.hours) return '"Hour to" must be after "Hour from".';
+                    if (dayKind(d.from, CFG) !== 'Working day') return `${d.from} is not a working day (${dayKind(d.from, CFG).toLowerCase()}).`;
+                    if (pl.hours > (Number(CFG.workHours) || 8)) return `That is more than ${aDay(CFG.workHours || 8)}: choose Full day(s).`;
+                    days = pl.days; d.to = d.from; d.startHalf = false; d.endHalf = false;
+                } else {
+                    if (!d.to) return 'Enter the last day.';
+                    if (d.to < d.from) return 'The last day is before the first day.';
+                    days = leaveDays(d.from, d.to, d.startHalf, d.endHalf, CFG);
+                    if (days <= 0) return 'These dates have no working days (only weekend or public holidays).';
+                }
                 if (!SUPER && !String(d.reason || '').trim() && d.type !== 'Annual') return 'Write a short reason.';
                 const fileEl = mm.el.querySelector('#lv-file'), file = fileEl && fileEl.files[0];
                 if (file && file.size > MAX_FILE) return 'The attachment is larger than 2 MB.';
@@ -331,12 +450,17 @@ export function mount(el) {
                 const movedFrom = !isNew && x.uk !== uk ? x.uk : null;
                 const rec = {
                     userKey: uk, userName: nameOf(uk), type: d.type, from: d.from, to: d.to, startHalf: !!d.startHalf, endHalf: !!d.endHalf, days,
+                    duration: part ? 'partial' : 'full', hourFrom: part ? d.hourFrom : null, hourTo: part ? d.hourTo : null, hours: part ? pl.hours : null,
                     reason: String(d.reason || '').trim(), status: SUPER ? d.status : 'pending',
                     createdAt: isNew ? now : (x.createdAt || now), createdBy: isNew ? actor() : (x.createdBy || actor()), updatedAt: now,
                     file: x && x.file && !removeFile ? x.file : null
                 };
                 if (SUPER && rec.status !== 'pending' && (isNew || (x && x.status !== rec.status))) { rec.decisionBy = actor(); rec.decisionAt = now; rec.decisionNote = (x && x.decisionNote) || null; }
                 else if (x) { rec.decisionBy = x.decisionBy || null; rec.decisionAt = x.decisionAt || null; rec.decisionNote = x.decisionNote || null; }
+                if (rec.status === 'approved' && (d.type === 'Annual' || d.type === 'Sick')) {
+                    const y = d.from.slice(0, 4), b = balance(LEAVES.filter(l => l.uk === uk && l.status === 'approved' && (!x || l.id !== x.id)), empOf(uk), CFG, y);
+                    rec.balanceAfter = r2((d.type === 'Annual' ? b.remaining : b.sick - b.sickUsed) - (String(d.from).startsWith(y) ? days : 0)); rec.balanceYear = y;
+                } else { rec.balanceAfter = null; rec.balanceYear = null; }
                 const upd = {};
                 if (file) {
                     const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(file); });
@@ -367,13 +491,16 @@ export function mount(el) {
                 { key: 'to', label: 'Last day', type: 'date', required: true, aliases: ['to', 'end', 'end date'] },
                 { key: 'startHalf', label: 'First day half', type: 'bool', aliases: ['start half'] },
                 { key: 'endHalf', label: 'Last day half', type: 'bool', aliases: ['end half'] },
+                { key: 'hourFrom', label: 'Hour from (partial day)', aliases: ['hour from', 'time from'] },
+                { key: 'hourTo', label: 'Hour to (partial day)', aliases: ['hour to', 'time to'] },
                 { key: 'reason', label: 'Reason', aliases: ['details', 'notes'] },
                 { key: 'status', label: 'Status' }
             ],
             validate: (row) => {
                 if (!byName.has(String(row.username).trim().toLowerCase())) return { error: `No user called ${row.username}` };
                 if (row.to < row.from) return { error: 'Last day is before first day' };
-                if (!leaveDays(row.from, row.to, row.startHalf, row.endHalf, CFG)) return { error: 'No working days in these dates' };
+                if (row.hourFrom || row.hourTo) { const pl = partialLeave(row.from, excelTime(row.hourFrom), excelTime(row.hourTo), CFG); if (!pl.days) return { error: 'Partial day: hour to must be after hour from, on a working day' }; }
+                else if (!leaveDays(row.from, row.to, row.startHalf, row.endHalf, CFG)) return { error: 'No working days in these dates' };
                 if (!CFG.leaveTypes.some(t => t.toLowerCase() === String(row.type).trim().toLowerCase())) return { warning: `New leave type "${row.type}"` };
                 return {};
             },
@@ -385,8 +512,10 @@ export function mount(el) {
                     const status = STATUS[st] ? st : 'approved';
                     const type = CFG.leaveTypes.find(t => t.toLowerCase() === String(row.type).trim().toLowerCase()) || String(row.type).trim();
                     const id = push(r(`${base}/leaves/${uk}`)).key;
-                    upd[`${base}/leaves/${uk}/${id}`] = { userKey: uk, userName: nameOf(uk), type, from: row.from, to: row.to, startHalf: !!row.startHalf, endHalf: !!row.endHalf,
-                        days: leaveDays(row.from, row.to, row.startHalf, row.endHalf, CFG), reason: row.reason || '', status, createdAt: now, createdBy: actor(), updatedAt: now,
+                    const part = !!(row.hourFrom || row.hourTo), hf = excelTime(row.hourFrom), ht = excelTime(row.hourTo), pl = part ? partialLeave(row.from, hf, ht, CFG) : null;
+                    upd[`${base}/leaves/${uk}/${id}`] = { userKey: uk, userName: nameOf(uk), type, from: row.from, to: part ? row.from : row.to, startHalf: !part && !!row.startHalf, endHalf: !part && !!row.endHalf,
+                        duration: part ? 'partial' : 'full', hourFrom: part ? hf : null, hourTo: part ? ht : null, hours: part ? pl.hours : null,
+                        days: part ? pl.days : leaveDays(row.from, row.to, row.startHalf, row.endHalf, CFG), reason: row.reason || '', status, createdAt: now, createdBy: actor(), updatedAt: now,
                         ...(status !== 'pending' ? { decisionBy: actor(), decisionAt: now, decisionNote: 'Imported' } : {}) };
                     added++;
                 });
@@ -403,8 +532,8 @@ export function mount(el) {
         $('#hr-body').innerHTML = `<div class="card"><div id="ot-table"></div></div>`;
         table = new DataTable($('#ot-table'), {
             exportName: SUPER ? 'Overtime_all' : 'My_overtime', sheetName: 'Overtime', initialSort: { key: 'date', dir: 'desc' }, searchPlaceholder: 'Search task, name…',
-            selectable: SUPER, bulkActions: SUPER ? [{ key: 'approve', label: 'Approve selected', tone: 'success' }, { key: 'reject', label: 'Reject selected', tone: 'danger' }] : [],
-            onBulk: (k, rows) => decide('overtime', rows, k === 'approve' ? 'approved' : 'rejected'),
+            selectable: SUPER, bulkActions: SUPER ? [{ key: 'approve', label: 'Approve selected', tone: 'success' }, { key: 'reject', label: 'Reject selected', tone: 'danger' }, { key: 'paid', label: '💳 Payment status…', tone: 'primary' }] : [],
+            onBulk: (k, rows) => k === 'paid' ? payDialog(rows) : decide('overtime', rows, k === 'approve' ? 'approved' : 'rejected'), rowClass: isNew('overtime'),
             columns: [
                 { key: 'employee', label: 'Employee', hidden: !SUPER, filter: SUPER, filterLabel: 'All employees', value: x => nameOf(x.uk), render: x => `<b>${esc(nameOf(x.uk))}</b>` },
                 { key: 'date', label: 'Date', filter: 'range', render: x => `${esc(x.date)}<div class="muted small">${esc(DAY_NAMES[new Date(utc(x.date)).getUTCDay()] || '')}</div>` },
@@ -415,6 +544,7 @@ export function mount(el) {
                 { key: 'equiv', label: 'Paid-equivalent hours', type: 'number', sum: true, render: x => fmtH(x.equiv) },
                 { key: 'amount', label: 'Amount (JOD)', type: 'number', sum: true, hidden: !showMoney, render: x => x.amount ? esc(fmtMoney(x.amount, false)) : '<span class="muted small">no hourly rate</span>' },
                 { key: 'status', label: 'Status', filter: true, filterLabel: 'All statuses', value: x => statusText(x.status), render: x => statusBadge(x.status) },
+                { key: 'payment', label: 'Payment', filter: true, filterLabel: 'All payments', value: x => payOf(x) ? PAY[payOf(x)][0] : '', render: x => payBadge(x) + (payOf(x) === 'paid' && x.paidAt ? `<div class="muted small">${esc(x.paidAt)}${x.payRef ? ' · ' + esc(x.payRef) : ''}</div>` : '') },
                 { key: 'task', label: 'Task / reason', tdClass: 'wide', render: x => `<span class="small">${esc((x.task || '').slice(0, 120))}</span>` },
                 { key: 'decision', label: 'Decision', value: x => [x.decisionBy, x.decisionNote].filter(Boolean).join(' · '), render: decisionCell },
                 { key: 'month', label: 'Month', hidden: true, filter: true, filterLabel: 'All months', value: x => String(x.date || '').slice(0, 7) }
@@ -424,6 +554,7 @@ export function mount(el) {
             onRowClick: (x) => (SUPER || (ownerCanChange(x) && canEdit)) ? editOvertime(x) : null,
             rowActions: (x) => [
                 SUPER && x.status === 'pending' ? actBtn('approve', '✔', 'Approve', 'success') + actBtn('reject', '✖', 'Reject', 'danger') : '',
+                SUPER && x.status === 'approved' ? actBtn('pay', '💳', 'Payment status') : '',
                 (SUPER || (ownerCanChange(x) && canEdit)) ? actBtn('edit', '✏️', 'Edit') : '',
                 !SUPER && ownerCanChange(x) && canEdit ? actBtn('cancel', '⦸', 'Cancel request', 'warn') : '',
                 (SUPER || (ownerCanChange(x) && canDel)) ? actBtn('delete', '🗑', 'Delete', 'danger') : ''
@@ -431,12 +562,44 @@ export function mount(el) {
             onAction: (a, x) => {
                 if (a === 'approve') return decide('overtime', [x], 'approved');
                 if (a === 'reject') return decide('overtime', [x], 'rejected');
+                if (a === 'pay') return payDialog([x]);
                 if (a === 'edit') return editOvertime(x);
                 if (a === 'cancel') return cancelReq('overtime', x);
                 if (a === 'delete') return deleteReq('overtime', x);
             }
         });
         table.setRows(OT);
+    }
+    /** Super Admin: payment status of approved overtime — Paid, Pending or Cancelled. */
+    function payDialog(rows) {
+        rows = rows.filter(o => o.status === 'approved');
+        if (!rows.length) return toast('Only approved overtime has a payment status.', 'warn');
+        const one = rows.length === 1 ? rows[0] : null;
+        const total = rows.reduce((s, o) => s + (Number(o.amount) || 0), 0);
+        formModal({
+            title: one ? `Overtime payment · ${nameOf(one.uk)} · ${one.date}` : `Payment status · ${rows.length} overtime records`, size: 'md',
+            values: { payStatus: one ? payOf(one) : 'paid', paidAt: (one && one.paidAt) || todayStr(), payRef: (one && one.payRef) || '', payNote: (one && one.payNote) || '' },
+            extraBody: `<div class="notice notice-info" style="margin-top:12px">${one ? `${fmtH(one.hours)} h × ${fmtH(one.rate)} = ${fmtH(one.equiv)} paid-equivalent hours` : `${rows.length} records`} · amount <b>${esc(fmtMoney(total))}</b>${rows.some(o => !o.amount) ? ' · some have no amount (no hourly rate)' : ''}</div>`,
+            fields: [
+                { key: 'payStatus', label: 'Payment status', type: 'select', required: true, options: Object.entries(PAY).map(([v, [l]]) => ({ value: v, label: l })), span: 1 },
+                { key: 'paidAt', label: 'Paid on', type: 'date', span: 1, help: 'Used when the status is Paid.' },
+                { key: 'payRef', label: 'Reference (payroll month, transfer no.)', span: 1 },
+                { key: 'payNote', label: 'Note', type: 'textarea', rows: 2, span: 3 }
+            ],
+            saveLabel: 'Save payment status',
+            onOpen: (mm) => { const t = () => { const w = mm.el.querySelector('[data-field="paidAt"]'); if (w) w.style.display = mm.el.querySelector('[name="payStatus"]').value === 'paid' ? '' : 'none'; }; mm.el.querySelector('[name="payStatus"]').addEventListener('change', t); t(); },
+            onSave: async (d) => {
+                if (d.payStatus === 'paid' && !d.paidAt) return 'Enter the date it was paid.';
+                const upd = {}, now = Date.now();
+                rows.forEach(o => { const p = `${base}/overtime/${o.uk}/${o.id}`;
+                    upd[p + '/payStatus'] = d.payStatus; upd[p + '/paidAt'] = d.payStatus === 'paid' ? d.paidAt : null; upd[p + '/payRef'] = d.payRef || null; upd[p + '/payNote'] = d.payNote || null;
+                    upd[p + '/payBy'] = actor(); upd[p + '/payUpdatedAt'] = now; upd[p + '/updatedAt'] = now; });
+                await update(r('/'), upd);
+                audit(MOD, 'Update', `Overtime payment ${PAY[d.payStatus][0]}: ${rows.map(o => nameOf(o.uk) + ' ' + o.date).join(', ')} · ${fmtMoney(total)}${d.payRef ? ' · ' + d.payRef : ''}`);
+                if (table && table.state) table.state.selected.clear();
+                toast(`Payment status set to ${PAY[d.payStatus][0]}${rows.length > 1 ? ` for ${rows.length} records` : ''}.`);
+            }
+        });
     }
     function editOvertime(x) {
         const isNew = !x;
@@ -485,6 +648,10 @@ export function mount(el) {
                 };
                 if (SUPER && rec.status !== 'pending' && (isNew || (x && x.status !== rec.status))) { rec.decisionBy = actor(); rec.decisionAt = now; rec.decisionNote = (x && x.decisionNote) || null; }
                 else if (x) { rec.decisionBy = x.decisionBy || null; rec.decisionAt = x.decisionAt || null; rec.decisionNote = x.decisionNote || null; }
+                // payment: approved overtime keeps its payment status (new approvals start as Pending); other statuses have none
+                if (rec.status === 'approved') { ['payStatus', 'paidAt', 'payRef', 'payNote', 'payBy', 'payUpdatedAt'].forEach(k => { rec[k] = x && x.status === 'approved' && x[k] !== undefined ? x[k] : null; }); if (!rec.payStatus) rec.payStatus = 'pending'; }
+                else ['payStatus', 'paidAt', 'payRef', 'payNote', 'payBy', 'payUpdatedAt'].forEach(k => { rec[k] = null; });
+                if (x && x.status === 'approved' && payOf(x) === 'paid' && (rec.amount !== x.amount)) rec.payNote = [x.payNote, `Amount changed after payment (was ${fmtMoney(x.amount || 0)})`].filter(Boolean).join(' · ');
                 const upd = { [`${base}/overtime/${uk}/${id}`]: rec };
                 if (!isNew && x.uk !== uk) upd[`${base}/overtime/${x.uk}/${id}`] = null;
                 await update(r('/'), upd);
@@ -497,7 +664,7 @@ export function mount(el) {
         const byName = new Map(USERS.map(u => [String(u.username || '').trim().toLowerCase(), u.id]));
         openImport({
             title: 'Import overtime', templateName: 'Overtime_import',
-            note: 'Use the portal username. Times like 17:00. Hours, day type, rate and amount are calculated. Status default Approved.',
+            note: 'Use the portal username. Times like 17:00. Hours, day type, rate and amount are calculated. Status default Approved; payment status Paid, Pending or Cancelled (default Pending).',
             fields: [
                 { key: 'username', label: 'Username', required: true, aliases: ['employee', 'name', 'user'] },
                 { key: 'date', label: 'Date', type: 'date', required: true },
@@ -505,7 +672,8 @@ export function mount(el) {
                 { key: 'end', label: 'End time', required: true, aliases: ['to', 'end'] },
                 { key: 'breakMin', label: 'Break (minutes)', type: 'number', aliases: ['break'] },
                 { key: 'task', label: 'Task / reason', aliases: ['task', 'reason', 'notes'] },
-                { key: 'status', label: 'Status' }
+                { key: 'status', label: 'Status' },
+                { key: 'payStatus', label: 'Payment status', aliases: ['payment', 'paid'] }
             ],
             validate: (row) => {
                 if (!byName.has(String(row.username).trim().toLowerCase())) return { error: `No user called ${row.username}` };
@@ -523,6 +691,7 @@ export function mount(el) {
                     const id = push(r(`${base}/overtime/${uk}`)).key;
                     upd[`${base}/overtime/${uk}/${id}`] = { userKey: uk, userName: nameOf(uk), date: row.date, start, end, breakMin: Number(row.breakMin) || 0, hours: c.hours, dayType: c.dayType, rate: c.rate, equiv: c.equiv,
                         hourlyRate: hr || null, amount: hr ? Math.round(c.equiv * hr * 1000) / 1000 : null, task: row.task || '', status, createdAt: now, createdBy: actor(), updatedAt: now,
+                        payStatus: status === 'approved' ? (PAY[String(row.payStatus || '').trim().toLowerCase()] ? String(row.payStatus).trim().toLowerCase() : 'pending') : null,
                         ...(status !== 'pending' ? { decisionBy: actor(), decisionAt: now, decisionNote: 'Imported' } : {}) };
                     added++;
                 });
@@ -541,7 +710,9 @@ export function mount(el) {
             const ot = OT.filter(o => o.uk === u.id && o.status === 'approved' && String(o.date).startsWith(y));
             return { id: u.id, username: u.username, role: roleName(u.role), startDate: e.startDate || '', years: e.startDate ? Math.max(0, yearsBetween(e.startDate, todayStr())) : '',
                 ent: b.ent, entAuto: !(e.annualDays !== undefined && e.annualDays !== null && e.annualDays !== ''), used: b.used, pend: b.pend, remaining: b.remaining, sick: b.sick, sickUsed: b.sickUsed,
-                otHours: r2(ot.reduce((s, o) => s + (Number(o.hours) || 0), 0)), otEquiv: r2(ot.reduce((s, o) => s + (Number(o.equiv) || 0), 0)), otAmount: r2(ot.reduce((s, o) => s + (Number(o.amount) || 0), 0)), hourlyRate: Number(e.hourlyRate) || 0 };
+                otHours: r2(ot.reduce((s, o) => s + (Number(o.hours) || 0), 0)), otEquiv: r2(ot.reduce((s, o) => s + (Number(o.equiv) || 0), 0)), otAmount: r2(ot.reduce((s, o) => s + (Number(o.amount) || 0), 0)),
+                otToPay: r2(OT.filter(o => o.uk === u.id && payOf(o) === 'pending').reduce((s, o) => s + (Number(o.amount) || 0), 0)),
+                otPaid: r2(ot.filter(o => payOf(o) === 'paid').reduce((s, o) => s + (Number(o.amount) || 0), 0)), hourlyRate: Number(e.hourlyRate) || 0 };
         });
     }
     function buildSettings() {
@@ -555,6 +726,7 @@ export function mount(el) {
                     <div class="kv">
                         <div><div class="k">Annual leave</div><div>${CFG.annualDays} days · ${CFG.annualSeniorDays} after ${CFG.seniorYears} years</div></div>
                         <div><div class="k">Sick leave</div><div>${CFG.sickDays} days a year</div></div>
+                        <div><div class="k">Working day</div><div>${fmtH(CFG.workHours || 8)} hours (partial leave: hours ÷ ${fmtH(CFG.workHours || 8)} = days)</div></div>
                         <div><div class="k">Weekend</div><div>${(CFG.weekend || []).map(d => DAY_NAMES[d]).join(' and ') || 'None'}</div></div>
                         <div><div class="k">Overtime rates</div><div>×${CFG.rateWorking} working days · ×${CFG.rateRest} weekend and holidays</div></div>
                         <div style="grid-column:1/-1"><div class="k">Leave types</div><div>${CFG.leaveTypes.map(t => badge(t, 'blue')).join(' ')}</div></div></div></div>
@@ -586,7 +758,9 @@ export function mount(el) {
                 { key: 'otHours', label: 'Overtime hours', type: 'number', sum: true, render: x => fmtH(x.otHours) },
                 { key: 'otEquiv', label: 'Paid-equivalent', type: 'number', sum: true, render: x => fmtH(x.otEquiv) },
                 { key: 'hourlyRate', label: 'Hourly rate', type: 'number', render: x => x.hourlyRate ? esc(fmtMoney(x.hourlyRate)) : '<span class="muted small">—</span>' },
-                { key: 'otAmount', label: 'Overtime amount', type: 'number', sum: true, render: x => x.otAmount ? esc(fmtMoney(x.otAmount, false)) : '—' }
+                { key: 'otAmount', label: 'Overtime amount', type: 'number', sum: true, render: x => x.otAmount ? esc(fmtMoney(x.otAmount, false)) : '—' },
+                { key: 'otToPay', label: 'Overtime to pay (all years)', type: 'number', sum: true, render: x => x.otToPay ? `<b style="color:#c2272d">${esc(fmtMoney(x.otToPay, false))}</b>` : '—' },
+                { key: 'otPaid', label: 'Overtime paid', type: 'number', sum: true, render: x => x.otPaid ? esc(fmtMoney(x.otPaid, false)) : '—' }
             ],
             onRowClick: editEmployee,
             rowActions: () => actBtn('edit', '✏️', 'Edit'),
@@ -621,6 +795,7 @@ export function mount(el) {
                 { key: 'annualSeniorDays', label: 'Annual leave after long service', type: 'number', min: 0, step: '0.5', required: true },
                 { key: 'seniorYears', label: 'Years of service for that', type: 'number', min: 0, step: '1', required: true },
                 { key: 'sickDays', label: 'Sick leave (days a year)', type: 'number', min: 0, step: '0.5', required: true },
+                { key: 'workHours', label: 'Hours in a working day (for partial leaves)', type: 'number', min: 1, max: 24, step: '0.5', required: true },
                 { key: 'rateWorking', label: 'Overtime rate, working day', type: 'number', min: 1, step: '0.05', required: true },
                 { key: 'rateRest', label: 'Overtime rate, weekend and holiday', type: 'number', min: 1, step: '0.05', required: true },
                 { key: 'weekend', label: 'Weekend days', type: 'multiselect', options: DAY_NAMES.map((n, i) => ({ value: String(i), label: n })), span: 3 },
@@ -630,7 +805,7 @@ export function mount(el) {
             onSave: async (d) => {
                 const types = [...new Set(String(d.leaveTypes).split('\n').map(s => s.trim()).filter(Boolean))];
                 if (!types.length) return 'Add at least one leave type.';
-                await update(r(`${base}/config`), { annualDays: Number(d.annualDays), annualSeniorDays: Number(d.annualSeniorDays), seniorYears: Number(d.seniorYears), sickDays: Number(d.sickDays),
+                await update(r(`${base}/config`), { annualDays: Number(d.annualDays), annualSeniorDays: Number(d.annualSeniorDays), seniorYears: Number(d.seniorYears), sickDays: Number(d.sickDays), workHours: Number(d.workHours) || 8,
                     rateWorking: Number(d.rateWorking), rateRest: Number(d.rateRest), weekend: (d.weekend || []).map(Number), leaveTypes: types });
                 audit(MOD, 'Update', 'Updated leave & overtime rules');
                 toast('Rules saved.');
