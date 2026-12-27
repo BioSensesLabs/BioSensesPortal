@@ -25,6 +25,8 @@ export const APPS = [
       description: '360 reviews on the BioSenses core values: self and peer ratings with justifications, results for the Super Admin.', load: () => import('../apps/review/index.js') },
     { route: 'budget', module: 'budget', title: 'Budget', icon: icon('budget'), image: 'assets/card-budget.svg',
       description: 'الميزانية · budget plan, sales and expenses, what was paid from each bank account or wallet, fixed assets with depreciation, and reports.', load: () => import('../apps/budget/index.js?v=2026.12.27-1') },
+    { route: 'resources', module: 'resources', title: 'Resource Center', icon: icon('resources'), image: 'assets/card-resources.svg',
+      description: 'Useful links, documents and references for the team, with details, comments and attachments.', load: () => import('../apps/resources/index.js?v=2026.12.27-2') },
     { route: 'rnd', module: 'rnd', title: 'R&D Portal', icon: icon('rnd'), logo: 'assets/logo-symbol.png', image: 'assets/card-rnd.svg', external: 'https://hub.biosenseslabs.com/',
       description: 'Studies and research operations: patients, recruitment, scheduling, SOP execution, templates, financials and reports. Opens in a new tab with its own sign-in.', load: () => import('../apps/rnd/index.js') },
     { route: 'acculab', module: 'acculab', title: 'Acculab', icon: icon('acculab'), image: 'assets/card-acculab.svg', external: 'https://acculab.me/landing-page',
