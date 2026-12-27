@@ -1,9 +1,9 @@
 // Budget · Reports. Every report follows the period, year and cost centre chosen at the top,
 // and can be exported to Excel or printed / saved as PDF.
 import { esc, downloadBlob, safeFileName, daysBetween } from '../../core/util.js';
-import { actuals, budgetLines, periodMonths, sliceSum, withChildren, MONTHS, sum, r3, zeros, entryTotals, movements, sourceBalances, depreciationSchedule, assetState, DEP_ACCOUNT } from './calc.js?v=2026.12.24-2';
-import { meter } from './charts.js?v=2026.12.24-2';
-import { periodBar, wirePeriod, periodText, periodDates, amt, amt0 } from './index.js?v=2026.12.24-2';
+import { actuals, budgetLines, periodMonths, sliceSum, withChildren, MONTHS, sum, r3, zeros, entryTotals, movements, sourceBalances, depreciationSchedule, assetState, DEP_ACCOUNT } from './calc.js?v=2026.12.27-1';
+import { meter } from './charts.js?v=2026.12.27-1';
+import { periodBar, wirePeriod, periodText, periodDates, amt, amt0 } from './index.js?v=2026.12.27-1';
 
 export const REPORTS = [
     ['bva', 'Budget vs actual'], ['pl', 'Income statement (P&L)'], ['cash', 'Cash flow by source'], ['pay', 'Payables (unpaid expenses)'],
@@ -24,7 +24,7 @@ export function render(ctx, body) {
         body.innerHTML = `
             <div class="card bg-fbar"><span class="muted small b">Report</span><div class="bg-chips">${REPORTS.map(([k, l]) => `<button class="bg-chip ${k === rep ? 'on' : ''}" data-rep="${k}">${l}</button>`).join('')}</div>
                 <span style="flex:1"></span><button class="btn btn-soft btn-sm" data-xls>Excel</button><button class="btn btn-soft btn-sm" data-pdf>PDF / print</button></div>
-            ${periodBar(ctx, { cc: !['cash', 'pos'].includes(rep), extra })}
+            ${periodBar(ctx, { cc: !['cash', 'pos'].includes(rep), extra, cat: rep === 'pos' ? null : undefined })}
             <div class="card" id="rep-card"><div class="card-head"><div><h3>${esc(R.title)}</h3><p class="muted small">${R.sub}</p></div></div><div class="dt-scroll">${R.html}</div>${R.foot || ''}</div>`;
         body.querySelectorAll('[data-rep]').forEach(b => b.addEventListener('click', () => { rep = b.dataset.rep; draw(); }));
         wirePeriod(ctx, body, draw);
@@ -47,13 +47,13 @@ export function render(ctx, body) {
     };
 
     function build(rep, y, months) {
-        const per = periodText(ctx), ccTxt = `${ctx.projectId ? ` · ${ctx.projName(ctx.projectId)}` : ' · all projects'}${ctx.ccId ? ` · ${ctx.ccName(ctx.ccId)}` : ''}`;
-        const D = ctx.DP();   // through the Project filter
+        const per = periodText(ctx), ccTxt = `${ctx.projectId ? ` · ${ctx.projName(ctx.projectId)}` : ' · all projects'}${ctx.ccId ? ` · ${ctx.ccName(ctx.ccId)}` : ''}${ctx.catActive() && rep !== 'pos' ? ` · category: ${ctx.catName()}` : ''}`;
+        const D = rep === 'pos' ? ctx.DP(ctx.projectId, '') : ctx.DP();   // through the Project and Category filters (the financial position is always whole)
         const A = actuals(D, ctx.CFG, y, ccId());
         const tl = ctx.tools;
         const mlabels = MONTHS.slice(months[0], months[1] + 1);
         if (rep === 'bva' || rep === 'pl') {
-            const B = rep !== 'bva' ? {} : ctx.projectId ? (versionId ? budgetLines((ctx.D.budgets[y] || {})[versionId], ccId()) : {}) : ctx.budgetFor(y, ccId(), '');
+            const B = rep !== 'bva' ? {} : ctx.projectId ? (versionId ? ctx.catLines(budgetLines((ctx.D.budgets[y] || {})[versionId], ccId())) : {}) : ctx.budgetFor(y, ccId(), '');
             const L = compareLy ? actuals(D, ctx.CFG, y - 1, ccId()) : null;
             // planned depreciation = depreciation calculated from assets (same as the plan grid)
             const section = (type, label) => {
@@ -94,7 +94,7 @@ export function render(ctx, body) {
         }
         const [from, to] = periodDates(ctx, months);
         if (rep === 'cash') {
-            const allMoves = movements(ctx.D), moves = allMoves.filter(m => !ctx.projectId || (m.projectId || ctx.defaultProject()) === ctx.projectId);
+            const allMoves = movements(ctx.D), moves = allMoves.filter(m => (!ctx.projectId || (m.projectId || ctx.defaultProject()) === ctx.projectId) && ctx.catMatchMove(m));
             const srcs = ctx.D.sources.slice().sort((a, b) => a.name.localeCompare(b.name));
             const balA = sourceBalances(srcs, allMoves, from, to), balP = sourceBalances(srcs, moves, from, to);
             const bal = balA.map((x, i) => ({ ...x, in: balP[i].in, out: balP[i].out }));

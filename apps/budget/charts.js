@@ -45,9 +45,9 @@ export function donut(items, { centre = '', sub = '' } = {}) {
     const total = list.reduce((s, x) => s + x.value, 0);
     if (!total) return '<p class="muted small">Nothing recorded for this period yet.</p>';
     const R = 52, C = 2 * Math.PI * R; let off = 0;
-    const segs = list.map((x, i) => { const len = x.value / total * C; const s = `<circle r="${R}" cx="70" cy="70" fill="none" stroke="${x.color || PALETTE[i % PALETTE.length]}" stroke-width="22" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"><title>${esc(x.label)}: ${money(x.value)} (${Math.round(x.value / total * 100)}%)</title></circle>`; off += len; return s; }).join('');
+    const segs = list.map((x, i) => { const len = x.value / total * C; const s = `<circle r="${R}" cx="70" cy="70" fill="none" stroke="${x.color || PALETTE[i % PALETTE.length]}" stroke-width="22" stroke-dasharray="${len} ${C - len}" stroke-dashoffset="${-off}" transform="rotate(-90 70 70)"${x.key ? ` data-k="${esc(x.key)}" class="bg-dk"` : ''}><title>${esc(x.label)}: ${money(x.value)} (${Math.round(x.value / total * 100)}%)</title></circle>`; off += len; return s; }).join('');
     return `<div class="bg-donut"><svg viewBox="0 0 140 140" width="140" height="140">${segs}<text x="70" y="68" text-anchor="middle" font-size="17" font-weight="800" fill="#0f2b33">${esc(centre || k(total))}</text><text x="70" y="86" text-anchor="middle" font-size="11" fill="#7b8a93">${esc(sub)}</text></svg>
-        <div class="bg-dleg">${list.map((x, i) => `<div><span><i style="background:${x.color || PALETTE[i % PALETTE.length]}"></i>${esc(x.label)}</span><b>${money(x.value)}</b><em>${Math.round(x.value / total * 100)}%</em></div>`).join('')}</div></div>`;
+        <div class="bg-dleg">${list.map((x, i) => `<div${x.key ? ` data-k="${esc(x.key)}" class="bg-dk" title="Open filtered on ${esc(x.label)}"` : ''}><span><i style="background:${x.color || PALETTE[i % PALETTE.length]}"></i>${esc(x.label)}</span><b>${money(x.value)}</b><em>${Math.round(x.value / total * 100)}%</em></div>`).join('')}</div></div>`;
 }
 
 /** Horizontal progress bar (used / planned). */

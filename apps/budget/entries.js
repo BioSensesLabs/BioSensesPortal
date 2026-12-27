@@ -6,9 +6,9 @@ import { DataTable, actBtn } from '../../core/table.js';
 import { esc, byText, normName, addMonths, parseDate } from '../../core/util.js';
 import { toast, confirmBox, modal, formHtml, readForm, validateRequired, statCards, badge, formModal } from '../../core/ui.js';
 import { openImport } from '../../core/importer.js';
-import { entryTotals, payList, r3, ymOf, recurringDue, sum } from './calc.js?v=2026.12.24-2';
-import { statusBadge, statusText, amt, budgetLeft, monthLabel, invStatusText } from './index.js?v=2026.12.24-2';
-import { invCfg } from './invsync.js?v=2026.12.24-2';
+import { entryTotals, payList, r3, ymOf, recurringDue, sum } from './calc.js?v=2026.12.27-1';
+import { statusBadge, statusText, amt, budgetLeft, monthLabel, invStatusText, catBar, wireCat } from './index.js?v=2026.12.27-1';
+import { invCfg } from './invsync.js?v=2026.12.27-1';
 
 export function render(ctx, body, tab) {
     const isExp = tab === 'expenses';
@@ -18,9 +18,12 @@ export function render(ctx, body, tab) {
     let invSuppliers = [];
     if (isExp) get(r('apps/inventory/suppliers')).then(s => { invSuppliers = Object.values(s.val() || {}).map(x => x && x.name).filter(Boolean); }).catch(() => {});
 
-    body.innerHTML = `<div id="en-stats"></div>${isExp ? '<div class="muted small bg-invline" id="en-inv"></div>' : ''}<div class="card"><div id="en-table"></div></div>`;
+    body.innerHTML = `<div id="en-cat"></div><div id="en-stats"></div>${isExp ? '<div class="muted small bg-invline" id="en-inv"></div>' : ''}<div class="card"><div id="en-table"></div></div>`;
     const invLine = () => { const el = body.querySelector('#en-inv'); if (el) el.innerHTML = invCfg(ctx).on ? `🔗 Lab Inventory link: ${esc(invStatusText(ctx))}` : ''; };
-    const list = () => ctx.D[K.coll];
+    const all = () => ctx.D[K.coll];
+    // through the Category filter (a ${K.accType} category with its sub-categories)
+    const list = () => ctx.catActive([K.accType]) ? all().filter(e => ctx.catMatchAcc(e.accountId)) : all();
+    const paintCat = () => { const el = body.querySelector('#en-cat'); el.innerHTML = catBar(ctx, [K.accType], isExp ? 'expenses' : 'income entries'); wireCat(ctx, el, refresh); };
     const T = (e) => entryTotals(e, ctx.today);
     const srcText = (e) => [...new Set(payList(e).map(p => ctx.srcName(p.sourceId)).filter(Boolean))].join(', ');
 
@@ -77,7 +80,7 @@ export function render(ctx, body, tab) {
         ].join(''),
         onToolbar: (k) => { if (k === 'add') openEntry(null); if (k === 'import') importExcel(); if (k === 'inv') fromInventory(); if (k === 'rec') recurringList(); if (k === 'clean') cleanUp(); if (k === 'invsync') { if (ctx.invSyncNow) { ctx.invSyncNow(); toast('Checking Lab Inventory…', 'info'); } } }
     });
-    const refresh = () => { stats(); invLine(); table.setRows(list()); };
+    function refresh() { paintCat(); stats(); invLine(); table.setRows(list()); }
     refresh();
     if (isExp && ctx.canAdd) generateRecurring(true);
 
@@ -262,7 +265,7 @@ export function render(ctx, body, tab) {
     }
     function imports() {
         const g = new Map();
-        list().forEach(e => { const b = batchOf(e); if (!b) return; const o = g.get(b) || { id: b, rows: [], at: Number(e.importedAt || e.createdAt) || 0, by: e.createdBy || '' }; o.rows.push(e); g.set(b, o); });
+        all().forEach(e => { const b = batchOf(e); if (!b) return; const o = g.get(b) || { id: b, rows: [], at: Number(e.importedAt || e.createdAt) || 0, by: e.createdBy || '' }; o.rows.push(e); g.set(b, o); });
         return [...g.values()].sort((a, b) => b.at - a.at);
     }
     async function bulkDelete(rows, what) {
@@ -298,7 +301,7 @@ export function render(ctx, body, tab) {
     function cleanUp() {
         const imps = imports();
         const shown = table._filtered || list();
-        const filtered = shown.length !== list().length;
+        const filtered = shown.length !== all().length;
         const m = modal({
             title: `Clean up ${isExp ? 'expenses' : 'income'}`, size: 'lg',
             body: `<h4>Undo an Excel import</h4>
@@ -309,7 +312,7 @@ export function render(ctx, body, tab) {
                 <p class="muted small">To delete only some entries, close this window, tick them in the list and press "Delete selected". Use the search and filters (date, category, status…) to narrow the list first.</p>
                 <div class="row gap wrap">
                     ${filtered ? `<button class="btn btn-ghost" data-shown>Delete the ${shown.length} entries shown with the current filters</button>` : ''}
-                    ${ctx.superAdmin ? `<button class="btn btn-danger" data-all>Delete ALL ${list().length} ${isExp ? 'expenses' : 'income entries'}</button>` : '<span class="muted small">Only the Super Admin can delete everything at once.</span>'}
+                    ${ctx.superAdmin ? `<button class="btn btn-danger" data-all>Delete ALL ${all().length} ${isExp ? 'expenses' : 'income entries'}</button>` : '<span class="muted small">Only the Super Admin can delete everything at once.</span>'}
                 </div>`,
             footer: '<button class="btn btn-ghost" data-close>Close</button>'
         });
@@ -317,7 +320,7 @@ export function render(ctx, body, tab) {
             const t = ev.target.closest('button'); if (!t) return;
             if (t.dataset.undo) { const b = imps.find(x => x.id === t.dataset.undo); m.close(); bulkDelete(b.rows, `the Excel import of ${new Date(b.at).toLocaleString('en-GB')}`); }
             if (t.matches('[data-shown]')) { m.close(); bulkDelete(shown, 'the entries shown with the current filters'); }
-            if (t.matches('[data-all]')) { m.close(); bulkDelete(list(), `all ${isExp ? 'expenses' : 'income entries'}`); }
+            if (t.matches('[data-all]')) { m.close(); bulkDelete(all(), `all ${isExp ? 'expenses' : 'income entries'}`); }
         });
     }
 
@@ -522,6 +525,8 @@ export function render(ctx, body, tab) {
         });
     }
 
+    // opened from the Ledger: show that entry
+    if (ctx.openRec && ctx.openRec.tab === tab) { const e = all().find(x => x.id === ctx.openRec.id); ctx.openRec = null; if (e) setTimeout(() => openEntry(e), 0); }
     return { update: refresh, invStatus: invLine };
 }
 

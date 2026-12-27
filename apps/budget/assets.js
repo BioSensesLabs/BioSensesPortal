@@ -3,9 +3,9 @@
 import { DataTable, actBtn } from '../../core/table.js';
 import { esc, downloadBlob, safeFileName } from '../../core/util.js';
 import { toast, confirmBox, formModal, modal, statCards, badge } from '../../core/ui.js';
-import { depreciationSchedule, assetState, depByMonth, r3, sum, ymOf } from './calc.js?v=2026.12.24-2';
-import { meter } from './charts.js?v=2026.12.24-2';
-import { amt, monthLabel } from './index.js?v=2026.12.24-2';
+import { depreciationSchedule, assetState, depByMonth, r3, sum, ymOf } from './calc.js?v=2026.12.27-1';
+import { meter } from './charts.js?v=2026.12.27-1';
+import { amt, monthLabel, catBar, wireCat } from './index.js?v=2026.12.27-1';
 
 const STATUS_TONE = { Active: 'green', 'Fully depreciated': 'amber', Disposed: 'gray', 'Not in use yet': 'blue' };
 
@@ -13,9 +13,12 @@ export function render(ctx, body) {
     const ym = ctx.today.slice(0, 7), year = Number(ctx.today.slice(0, 4));
     const S = (a) => assetState(a, ym);
     const catName = (id) => (ctx.D.assetCats.find(c => c.id === id) || {}).name || '';
-    body.innerHTML = '<div id="as-stats"></div><div class="card"><div id="as-table"></div></div>';
+    body.innerHTML = '<div id="as-cat"></div><div id="as-stats"></div><div class="card"><div id="as-table"></div></div>';
+    // through the Category filter (a fixed-asset category)
+    const list = () => ctx.catActive(['asset']) ? ctx.D.assets.filter(a => ctx.catMatchAsset(a)) : ctx.D.assets;
+    const paintCat = () => { const el = body.querySelector('#as-cat'); el.innerHTML = catBar(ctx, ['asset'], 'assets'); wireCat(ctx, el, refresh); };
     const stats = () => {
-        const A = ctx.D.assets, st = A.map(a => ({ a, s: S(a) })), live = st.filter(x => !x.s.disposed);
+        const A = list(), st = A.map(a => ({ a, s: S(a) })), live = st.filter(x => !x.s.disposed);
         body.querySelector('#as-stats').innerHTML = statCards([
             { label: 'Assets', value: String(A.length), tone: 'blue', sub: `${live.length} in use · ${A.length - live.length} disposed` },
             { label: 'Original cost', html: ctx.moneyH(sum(live.map(x => r3(x.a.cost)))), tone: 'gray' },
@@ -47,7 +50,7 @@ export function render(ctx, body) {
         toolbarHtml: ctx.canAdd ? '<button class="btn btn-primary btn-sm" data-tool="add">+ Add asset</button>' : '',
         onToolbar: k => { if (k === 'add') edit(null); }
     });
-    const refresh = () => { stats(); table.setRows(ctx.D.assets); };
+    function refresh() { paintCat(); stats(); table.setRows(list()); }
     refresh();
 
     function nextCode() {
@@ -157,5 +160,6 @@ export function render(ctx, body) {
         if (!await confirmBox(`Delete ${a.code} ${a.name}? Its depreciation disappears from every report.`)) return;
         await ctx.save(`assets/${a.id}`, null, 'Delete', `Deleted fixed asset ${a.code} ${a.name}`, a.code);
     }
+    if (ctx.openRec && ctx.openRec.tab === 'assets') { const a = ctx.D.assets.find(x => x.id === ctx.openRec.id); ctx.openRec = null; if (a) setTimeout(() => schedule(a), 0); }
     return { update: refresh };
 }

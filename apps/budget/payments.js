@@ -2,9 +2,9 @@
 import { DataTable } from '../../core/table.js';
 import { esc, byText } from '../../core/util.js';
 import { toast, confirmBox, formModal, badge } from '../../core/ui.js';
-import { movements, sourceBalances, periodMonths, r3, sum, MONTHS, zeros, entryTotals } from './calc.js?v=2026.12.24-2';
-import { barChart, donut, PALETTE } from './charts.js?v=2026.12.24-2';
-import { periodBar, wirePeriod, periodText, periodDates, amt, amt0 } from './index.js?v=2026.12.24-2';
+import { movements, sourceBalances, periodMonths, r3, sum, MONTHS, zeros, entryTotals } from './calc.js?v=2026.12.27-1';
+import { barChart, donut, PALETTE } from './charts.js?v=2026.12.27-1';
+import { periodBar, wirePeriod, periodText, periodDates, amt, amt0 } from './index.js?v=2026.12.27-1';
 
 export function render(ctx, body) {
     let table = null, view = 'out';
@@ -14,7 +14,7 @@ export function render(ctx, body) {
         const months = periodMonths(ctx.period, ctx.today);
         const [from, to] = periodDates(ctx, months);
         const allMoves = movements(ctx.D).map(m => ({ ...m, projectId: m.projectId || ctx.defaultProject() }));
-        const moves = allMoves.filter(m => !ctx.projectId || m.projectId === ctx.projectId);
+        const moves = allMoves.filter(m => (!ctx.projectId || m.projectId === ctx.projectId) && ctx.catMatchMove(m));
         const inPeriod = moves.filter(m => m.date >= from && m.date <= to);
         const sources = ctx.D.sources.slice().sort((a, b) => byText(a.name, b.name));
         const balAll = sourceBalances(sources, allMoves, from, to), balP = sourceBalances(sources, moves, from, to);
@@ -30,7 +30,7 @@ export function render(ctx, body) {
                 <div class="bg-src-top"><span class="bg-dot"></span><div><b>${esc(s.name)}</b><div class="muted small">${esc([s.kind, s.holder, s.bank].filter(Boolean).join(' · '))}</div></div>${s.active === false ? badge('Inactive', 'gray') : ''}</div>
                 <div class="bg-src-bal ${s.balance < 0 ? 'neg' : ''}">${amt(s.balance)} <small>${esc(ctx.CFG.baseCurrency)}${ctx.projectId ? ' · all projects' : ''}</small></div>
                 <div class="bg-src-rows"><span>Opening <b>${amt(s.open)}</b></span><span class="in">In <b>${s.in ? '+' : ''}${amt(s.in)}</b></span><span class="out">Paid <b>${s.out ? '−' : ''}${amt(s.out)}</b></span></div>
-                <div class="muted small">${ctx.projectId ? `In / paid: ${esc(ctx.projName(ctx.projectId))} only · ` : ''}${s.count} movement${s.count === 1 ? '' : 's'} · ${esc(periodText(ctx))}</div>
+                <div class="muted small">${ctx.projectId ? `In / paid: ${esc(ctx.projName(ctx.projectId))} only · ` : ''}${ctx.catActive() ? `In / paid: ${esc(ctx.catName())} only · ` : ''}${s.count} movement${s.count === 1 ? '' : 's'} · ${esc(periodText(ctx))}</div>
             </div>`).join('') || '<div class="card">No payment sources yet. Add your bank accounts and wallets in Settings → Payment sources.</div>'}</div>
             ${noSrc.length ? `<div class="notice">${noSrc.length} payment(s) in this period have no payment source (${amt(sum(noSrc.map(m => m.base)))} ${esc(ctx.CFG.baseCurrency)}). Open them to choose where they were paid from.</div>` : ''}
             <div class="bg-row2">

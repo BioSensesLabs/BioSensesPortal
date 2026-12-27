@@ -2,8 +2,8 @@
 import { esc, downloadBlob, safeFileName } from '../../core/util.js';
 import { toast, confirmBox, formModal, badge } from '../../core/ui.js';
 import { openImport } from '../../core/importer.js';
-import { MONTHS, zeros, sum, r3, actuals, budgetLines, depByMonth, DEP_ACCOUNT } from './calc.js?v=2026.12.24-2';
-import { amt0 } from './index.js?v=2026.12.24-2';
+import { MONTHS, zeros, sum, r3, actuals, budgetLines, depByMonth, DEP_ACCOUNT } from './calc.js?v=2026.12.27-1';
+import { amt0 } from './index.js?v=2026.12.27-1';
 
 const ALL = '*', GENERAL = '_';
 
@@ -21,7 +21,13 @@ export function render(ctx, body) {
 
     function rows(type) {
         const has = budgetLines(ver(), '');
-        return ctx.tools.ordered(type).filter(a => !a.system && (a.active !== false || has[a.id]));
+        const all = ctx.tools.ordered(type).filter(a => !a.system && (a.active !== false || has[a.id]));
+        if (!ctx.catActive(['revenue', 'expense'])) return all;
+        if (ctx.catKind() !== type) return [];
+        // the chosen category, its sub-categories and the levels above it
+        const ids = ctx.catIds(), up = new Set(); let p = ctx.tools.byId.get(ctx.catId), n = 0;
+        while (p && p.parentId && n++ < 20) { up.add(p.parentId); p = ctx.tools.byId.get(p.parentId); }
+        return all.filter(a => ids.has(a.id) || up.has(a.id));
     }
     function draw() {
         pickVersion();
@@ -52,6 +58,7 @@ export function render(ctx, body) {
                 <span class="muted small b">Year</span><select data-year>${years.map(y => `<option ${y === year ? 'selected' : ''}>${y}</option>`).join('')}</select>
                 <span class="muted small b">Version</span>
                 <div class="bg-chips">${vs.map(x => `<button class="bg-chip ${x.id === vid ? 'on' : ''}" data-ver="${esc(x.id)}">${esc(x.name)}${x.status === 'approved' ? ' ✓' : ''}${active() === x.id ? ' ★' : ''}</button>`).join('')}${ctx.canAdd ? '<button class="bg-chip" data-newver>+ New version</button>' : ''}</div>
+                <span class="muted small b">Category</span>${ctx.catSelect(['revenue', 'expense'])}
                 <select data-cc><option value="${GENERAL}" ${cc === GENERAL ? 'selected' : ''}>Company-wide (no cost centre)</option>${ctx.ccOptions().map(o => `<option value="${esc(o.value)}" ${cc === o.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}<option value="${ALL}" ${cc === ALL ? 'selected' : ''}>All cost centres added up (view)</option></select>
                 <span style="flex:1"></span>
                 ${v && ctx.canEdit ? `<button class="btn btn-soft btn-sm" data-vmenu>Version…</button>` : ''}
@@ -91,6 +98,7 @@ export function render(ctx, body) {
         const y = q('[data-year]'); if (y) y.addEventListener('change', async () => { if (await leave()) { year = ctx.planYear = Number(y.value); vid = null; dirty = {}; } draw(); });
         body.querySelectorAll('[data-ver]').forEach(b => b.addEventListener('click', async () => { if (await leave()) { vid = b.dataset.ver; dirty = {}; } draw(); }));
         const c = q('[data-cc]'); if (c) c.addEventListener('change', async () => { if (await leave()) { cc = c.value; dirty = {}; } draw(); });
+        const ct = q('[data-pcat]'); if (ct) ct.addEventListener('change', () => { ctx.catId = ct.value; draw(); }); // only changes which rows are shown; typed changes are kept
         body.querySelectorAll('[data-newver]').forEach(b => b.addEventListener('click', newVersion));
         const s = q('[data-save]'); if (s) s.addEventListener('click', savePlan);
         const vm = q('[data-vmenu]'); if (vm) vm.addEventListener('click', versionMenu);

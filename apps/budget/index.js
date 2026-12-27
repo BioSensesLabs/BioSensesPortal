@@ -3,6 +3,7 @@
 // fixed assets with automatic depreciation, reports and fully editable settings.
 // Data: apps/budget/{ settings, accounts, costCentres, parties, sources, taxRates, currencies, assetCats,
 //                     projects, expenses, income, transfers, recurring, assets (each with projectId),
+//                     ledgerAccounts (manual balance-sheet accounts), journals (manual journal entries),
 //                     budgets/<year>/<versionId> (with projectId), budgetActive/<year>/<projectId>,
 //                     counters/<kind>/<year> }
 import { r, update, onValue, push, runTransaction, appPath } from '../../core/firebase.js';
@@ -10,17 +11,24 @@ import { can, tabAllowed, isSuperAdmin } from '../../core/session.js';
 import { esc, todayStr, objToList, fmtMoney, byText, normName } from '../../core/util.js';
 import { toast, confirmBox, formModal, tabBar, pageHeader, badge } from '../../core/ui.js';
 import { audit, stamp } from '../../core/store.js';
-import { DEFAULT_SETTINGS, SOURCE_KINDS, accountTools, ymOf, MONTHS, DEP_ACCOUNT, entryTotals, budgetLines } from './calc.js?v=2026.12.24-2';
-import { startInvSync, invCfg, methodKey, knownMethods } from './invsync.js?v=2026.12.24-2';
+import { DEFAULT_SETTINGS, SOURCE_KINDS, accountTools, ymOf, MONTHS, DEP_ACCOUNT, entryTotals, budgetLines, MANUAL_TYPES } from './calc.js?v=2026.12.27-1';
+import { startInvSync, invCfg, methodKey, knownMethods } from './invsync.js?v=2026.12.27-1';
 
 export const MOD = 'Budget';
-export const BUDGET_TABS = [['dashboard', 'Dashboard'], ['plan', 'Budget plan'], ['income', 'Sales & income'], ['expenses', 'Expenses'], ['payments', 'Payments'], ['assets', 'Fixed assets'], ['reports', 'Reports'], ['settings', 'Settings']];
+export const BUDGET_TABS = [['dashboard', 'Dashboard'], ['plan', 'Budget plan'], ['income', 'Sales & income'], ['expenses', 'Expenses'], ['payments', 'Payments'], ['assets', 'Fixed assets'], ['ledger', 'Ledger · Debit / Credit'], ['reports', 'Reports'], ['settings', 'Settings']];
 const VIEWS = {
-    dashboard: () => import('./dashboard.js?v=2026.12.24-2'), plan: () => import('./plan.js?v=2026.12.24-2'), income: () => import('./entries.js?v=2026.12.24-2'), expenses: () => import('./entries.js?v=2026.12.24-2'),
-    payments: () => import('./payments.js?v=2026.12.24-2'), assets: () => import('./assets.js?v=2026.12.24-2'), reports: () => import('./reports.js?v=2026.12.24-2')
+    dashboard: () => import('./dashboard.js?v=2026.12.27-1'), plan: () => import('./plan.js?v=2026.12.27-1'), income: () => import('./entries.js?v=2026.12.27-1'), expenses: () => import('./entries.js?v=2026.12.27-1'),
+    payments: () => import('./payments.js?v=2026.12.27-1'), assets: () => import('./assets.js?v=2026.12.27-1'), reports: () => import('./reports.js?v=2026.12.27-1'),
+    ledger: () => import('./ledger.js?v=2026.12.27-1')
 };
 
 // ---------- Starter settings (created once, then fully editable) ----------
+// Balance-sheet accounts for manual journal entries (capital, loans, withdrawals…); more can be added in Settings.
+const LEDGER_SEED = {
+    la_loan: { code: '2200', name: 'Loans', nameAr: 'القروض', type: 'liability', active: true },
+    la_cap: { code: '3100', name: "Partners' capital", nameAr: 'رأس مال الشركاء', type: 'equity', active: true },
+    la_draw: { code: '3200', name: 'Owner withdrawals', nameAr: 'مسحوبات الشركاء', type: 'equity', active: true }
+};
 const A = (id, code, name, nameAr, type, parentId = '', extra = {}) => [id, { code, name, nameAr, type, parentId, active: true, ...extra }];
 export const SEED = {
     accounts: Object.fromEntries([
@@ -47,6 +55,7 @@ export const SEED = {
     costCentres: { cc_lab: { name: 'Lab', active: true }, cc_ho: { name: 'Head office', active: true }, cc_hv: { name: 'Home visits', active: true } },
     taxRates: { tax16: { name: 'General sales tax 16%', rate: 16 }, tax0: { name: 'Exempt 0%', rate: 0 } },
     currencies: { JOD: { code: 'JOD', rate: 1, base: true }, USD: { code: 'USD', rate: 0.709 }, EUR: { code: 'EUR', rate: 0.77 } },
+    ledgerAccounts: LEDGER_SEED,
     assetCats: { ac_lab: { name: 'Lab equipment', lifeMonths: 84, method: 'straight' }, ac_it: { name: 'IT equipment', lifeMonths: 36, method: 'straight' }, ac_furn: { name: 'Furniture & fit-out', lifeMonths: 120, method: 'straight' }, ac_veh: { name: 'Vehicles', lifeMonths: 60, method: 'declining', dbRate: 30 } },
     sources: { src_cash: { name: 'Cash box', kind: 'Cash box', currency: 'JOD', openingBalance: 0, openingDate: '', active: true } }
 };
@@ -61,10 +70,10 @@ export function mount(el) {
         canAdd: can('budget', 'add'), canEdit: can('budget', 'edit'), canDel: can('budget', 'delete'), superAdmin: isSuperAdmin(),
         D: emptyData(), CFG: { ...DEFAULT_SETTINGS }, tools: accountTools([]),
         // period shared by Dashboard, Payments and Reports
-        period: { kind: 'ytd', year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) - 1 }, ccId: '', projectId: '',
+        period: { kind: 'ytd', year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) - 1 }, ccId: '', projectId: '', catId: '',
         planYear: Number(today.slice(0, 4))
     };
-    let tab = tabs[0][0], view = null, loaded = false, seeding = false, migrating = false, renderToken = 0, invStop = null;
+    let tab = tabs[0][0], view = null, loaded = false, seeding = false, migrating = false, ledgerSeeding = false, renderToken = 0, invStop = null;
     const $ = (s) => el.querySelector(s);
 
     el.innerHTML = `${pageHeader({ title: 'Budget · الميزانية', subtitle: 'Budget plan, sales, expenses, payments by source, fixed assets and depreciation, with budget vs actual and financial reports', icon: '💰' })}
@@ -86,7 +95,38 @@ export function mount(el) {
         projOptions: (keep) => ctx.D.projects.filter(p => p.active !== false || p.id === keep).map(p => ({ value: p.id, label: p.name })),
         inProject: (rec) => !ctx.projectId || ctx.projOf(rec) === ctx.projectId,
         /** Data seen through the Project filter (sources, accounts and settings are shared). */
-        DP: (prj = ctx.projectId) => !prj ? ctx.D : { ...ctx.D, expenses: ctx.D.expenses.filter(e => ctx.projOf(e) === prj), income: ctx.D.income.filter(e => ctx.projOf(e) === prj), assets: ctx.D.assets.filter(e => ctx.projOf(e) === prj), transfers: ctx.D.transfers.filter(e => ctx.projOf(e) === prj), recurring: ctx.D.recurring.filter(e => ctx.projOf(e) === prj) },
+        /** Data seen through the Project and Category filters. */
+        DP: (prj = ctx.projectId, cat = ctx.catId) => ctx.catData(!prj ? ctx.D : { ...ctx.D, expenses: ctx.D.expenses.filter(e => ctx.projOf(e) === prj), income: ctx.D.income.filter(e => ctx.projOf(e) === prj), assets: ctx.D.assets.filter(e => ctx.projOf(e) === prj), transfers: ctx.D.transfers.filter(e => ctx.projOf(e) === prj), recurring: ctx.D.recurring.filter(e => ctx.projOf(e) === prj) }, cat),
+        // ---- Category filter (a revenue / expense category with its sub-categories, or a fixed-asset category 'ac:<id>'), shared by every tab
+        catKind: (id = ctx.catId) => !id ? '' : String(id).startsWith('ac:') ? (ctx.D.assetCats.some(c => 'ac:' + c.id === id) ? 'asset' : '') : ((ctx.tools.byId.get(id) || {}).type || ''),
+        catName: (id = ctx.catId) => { const k = ctx.catKind(id); if (!k) return ''; if (k === 'asset') return (ctx.D.assetCats.find(c => 'ac:' + c.id === id) || {}).name || ''; return ctx.tools.label(id); },
+        catIds: (id = ctx.catId) => ctx.tools.descendants(id),
+        /** true when the chosen category applies to records of these kinds */
+        catFits: (kinds, id = ctx.catId) => !id || !ctx.catKind(id) || kinds.includes(ctx.catKind(id)),
+        catActive: (kinds, id = ctx.catId) => !!id && !!ctx.catKind(id) && (!kinds || kinds.includes(ctx.catKind(id))),
+        catMatchAcc: (accId, id = ctx.catId) => !ctx.catActive(null, id) || (ctx.catKind(id) !== 'asset' && ctx.catIds(id).has(accId)),
+        catMatchAsset: (a, id = ctx.catId) => !ctx.catActive(null, id) || (ctx.catKind(id) === 'asset' ? 'ac:' + (a.categoryId || '') === id : [DEP_ACCOUNT, 'acc_gain', 'acc_loss'].some(k => ctx.catIds(id).has(k))),
+        catMatchMove: (m, id = ctx.catId) => !ctx.catActive(null, id) || (m.catKey ? m.catKey === id : (m.kind === 'Expense' || m.kind === 'Income') && ctx.catKind(id) !== 'asset' && ctx.catIds(id).has(m.accountId)),
+        catData(D, cat = ctx.catId) {
+            if (!ctx.catActive(null, cat)) return D;
+            return { ...D, expenses: D.expenses.filter(e => ctx.catMatchAcc(e.accountId, cat)), income: D.income.filter(e => ctx.catMatchAcc(e.accountId, cat)),
+                assets: D.assets.filter(a => ctx.catMatchAsset(a, cat)), transfers: [], recurring: D.recurring.filter(e => ctx.catMatchAcc(e.accountId, cat)) };
+        },
+        /** Budget lines {acc:[12]} through the Category filter. */
+        catLines(lines, cat = ctx.catId) {
+            if (!ctx.catActive(null, cat)) return lines;
+            if (ctx.catKind(cat) === 'asset') return {};
+            const ids = ctx.catIds(cat);
+            return Object.fromEntries(Object.entries(lines || {}).filter(([k]) => ids.has(k)));
+        },
+        /** Category picker: kinds = which categories this tab can filter on. */
+        catSelect(kinds = ['revenue', 'expense', 'asset'], attr = 'data-pcat') {
+            const cur = ctx.catFits(kinds) ? ctx.catId : '';
+            const opt = (v, l) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`;
+            const acc = (type, label) => { const xs = ctx.tools.ordered(type).filter(a => a.active !== false || a.id === cur); return xs.length ? `<optgroup label="${esc(label)}">${xs.map(a => opt(a.id, `${'\u00a0\u00a0'.repeat(a.depth)}${a.code ? a.code + ' · ' : ''}${a.name}${ctx.tools.isLeaf(a.id) ? '' : ' (all)'}`)).join('')}</optgroup>` : ''; };
+            const ac = ctx.D.assetCats.slice().sort((a, b) => byText(a.name, b.name));
+            return `<select ${attr} class="bg-catsel${cur ? ' on' : ''}" title="Category: filters lists, totals and charts"><option value="">All categories</option>${kinds.includes('revenue') ? acc('revenue', 'Revenue · الإيرادات') : ''}${kinds.includes('expense') ? acc('expense', 'Expenses · المصاريف') : ''}${kinds.includes('asset') && ac.length ? `<optgroup label="Fixed assets · الأصول الثابتة">${ac.map(c => opt('ac:' + c.id, c.name)).join('')}</optgroup>` : ''}</select>`;
+        },
         /** Budget versions of a year for one project. */
         versionsOf: (year, prj) => Object.entries(ctx.D.budgets[year] || {}).filter(([, v]) => v && v.name && ((v.projectId || ctx.defaultProject()) === prj)).map(([id, v]) => ({ id, ...v })).sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)),
         /** The version used for budget vs actual for a project and year. */
@@ -95,7 +135,7 @@ export function mount(el) {
         budgetFor(year, ccId = '', prj = ctx.projectId) {
             const prjs = prj ? [prj] : ctx.D.projects.map(p => p.id);
             const out = {};
-            prjs.forEach(p => { const vid = ctx.activeVid(year, p); if (!vid) return; Object.entries(budgetLines(ctx.D.budgets[year][vid], ccId)).forEach(([acc, arr]) => { const o = out[acc] = out[acc] || Array(12).fill(0); arr.forEach((v, i) => { o[i] += v; }); }); });
+            prjs.forEach(p => { const vid = ctx.activeVid(year, p); if (!vid) return; Object.entries(ctx.catLines(budgetLines(ctx.D.budgets[year][vid], ccId))).forEach(([acc, arr]) => { const o = out[acc] = out[acc] || Array(12).fill(0); arr.forEach((v, i) => { o[i] += v; }); }); });
             return out;
         },
         srcName: (id) => { const s = ctx.D.sources.find(x => x.id === id); return s ? s.name : (id ? '(deleted source)' : ''); },
@@ -113,7 +153,7 @@ export function mount(el) {
             const y = String(date || today).slice(0, 4);
             const res = await runTransaction(r(`${base}/counters/${kind}/${y}`), (n) => (Number(n) || 0) + 1);
             const n = res.snapshot.val();
-            const prefix = kind === 'expense' ? (ctx.CFG.expensePrefix || 'EXP') : (ctx.CFG.incomePrefix || 'INC');
+            const prefix = kind === 'expense' ? (ctx.CFG.expensePrefix || 'EXP') : kind === 'journal' ? (ctx.CFG.journalPrefix || 'JV') : (ctx.CFG.incomePrefix || 'INC');
             return `${prefix}-${y}-${String(n).padStart(4, '0')}`;
         },
         async save(path, value, action, detail, entity = '') {
@@ -129,12 +169,12 @@ export function mount(el) {
         stamp
     });
 
-    function emptyData() { return { projects: [], accounts: [], costCentres: [], parties: [], sources: [], taxRates: [], currencies: [], assetCats: [], expenses: [], income: [], transfers: [], recurring: [], assets: [], budgets: {}, budgetActive: {} }; }
+    function emptyData() { return { projects: [], accounts: [], costCentres: [], parties: [], sources: [], taxRates: [], currencies: [], assetCats: [], expenses: [], income: [], transfers: [], recurring: [], assets: [], ledgerAccounts: [], journals: [], budgets: {}, budgetActive: {} }; }
 
     const unsub = onValue(r(base), snap => {
         const v = snap.val() || {};
         const D = emptyData();
-        ['projects', 'accounts', 'costCentres', 'parties', 'sources', 'taxRates', 'assetCats', 'expenses', 'income', 'transfers', 'recurring', 'assets'].forEach(k => { D[k] = objToList(v[k]); });
+        ['projects', 'accounts', 'costCentres', 'parties', 'sources', 'taxRates', 'assetCats', 'expenses', 'income', 'transfers', 'recurring', 'assets', 'ledgerAccounts', 'journals'].forEach(k => { D[k] = objToList(v[k]); });
         D.currencies = objToList(v.currencies).map(c => ({ ...c, code: c.code || c.id }));
         D.budgets = v.budgets || {}; D.budgetActive = v.budgetActive || {};
         ctx.D = D; ctx.CFG = { ...DEFAULT_SETTINGS, ...(v.settings || {}) };
@@ -144,6 +184,7 @@ export function mount(el) {
         if (!D.accounts.length && !seeding && (ctx.canAdd || ctx.canEdit)) { seeding = true; seedDefaults(); return; }
         if (!D.projects.length) D.projects = Object.entries(SEED.projects).map(([id, p]) => ({ id, ...p })); // until the projects are saved
         if (!(v.settings || {}).projectsReady && !migrating && (ctx.canAdd || ctx.canEdit)) { migrating = true; migrateProjects(v); }
+        if (D.accounts.length && !(v.settings || {}).ledgerReady && !ledgerSeeding && (ctx.canAdd || ctx.canEdit)) { ledgerSeeding = true; seedLedger(v); }
         const first = !loaded; loaded = true;
         if (!invStop) invStop = startInvSync(ctx, () => { if (view && view.invStatus) view.invStatus(); });
         else if (ctx.invSyncKick) ctx.invSyncKick();
@@ -164,8 +205,17 @@ export function mount(el) {
         catch (e) { console.error(e); migrating = false; toast('Could not set up the projects: ' + (e.message || e), 'err', 6000); }
     }
 
+    // One time: the starter balance-sheet accounts for manual journal entries (only those not there yet).
+    async function seedLedger(v) {
+        const u = {};
+        if (!v.ledgerAccounts) Object.entries(LEDGER_SEED).forEach(([id, a]) => { u[`${base}/ledgerAccounts/${id}`] = a; });
+        u[`${base}/settings/ledgerReady`] = true;
+        try { await update(r('/'), u); if (!v.ledgerAccounts) audit(MOD, 'Create', "Added the ledger accounts Loans, Partners' capital and Owner withdrawals"); }
+        catch (e) { console.error(e); ledgerSeeding = false; }
+    }
+
     async function seedDefaults() {
-        const u = { [`${base}/settings`]: { ...DEFAULT_SETTINGS, seededAt: Date.now(), projectsReady: true } };
+        const u = { [`${base}/settings`]: { ...DEFAULT_SETTINGS, seededAt: Date.now(), projectsReady: true, ledgerReady: true } };
         Object.entries(SEED).forEach(([k, obj]) => Object.entries(obj).forEach(([id, val]) => { u[`${base}/${k}/${id}`] = val; }));
         try { await update(r('/'), u); audit(MOD, 'Create', 'Created the starter chart of accounts, cost centres, tax rates, currencies and asset categories'); }
         catch (e) { console.error(e); seeding = false; toast('Could not create the starter settings: ' + (e.message || e), 'err', 6000); }
@@ -198,7 +248,7 @@ export const amt = (n) => (Number(n) || 0).toLocaleString('en-US', { minimumFrac
 export const amt0 = (n) => (Number(n) || 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
 
 /** Period picker shared by Dashboard, Payments and Reports. kinds: month, quarter, ytd, year. */
-export function periodBar(ctx, { cc = true, kinds = ['month', 'quarter', 'ytd', 'year'], extra = '' } = {}) {
+export function periodBar(ctx, { cc = true, kinds = ['month', 'quarter', 'ytd', 'year'], extra = '', cat = ['revenue', 'expense', 'asset'] } = {}) {
     const p = ctx.period;
     const years = new Set([Number(ctx.today.slice(0, 4)), ...ctx.D.expenses.map(e => Number(String(e.date).slice(0, 4))), ...ctx.D.income.map(e => Number(String(e.date).slice(0, 4))), ...Object.keys(ctx.D.budgets).map(Number)]);
     const ys = [...years].filter(Boolean).sort((a, b) => b - a);
@@ -209,6 +259,7 @@ export function periodBar(ctx, { cc = true, kinds = ['month', 'quarter', 'ytd', 
         <select data-py>${ys.map(y => `<option ${y === p.year ? 'selected' : ''}>${y}</option>`).join('')}</select>
         ${p.kind === 'month' || p.kind === 'quarter' ? `<select data-pm>${(p.kind === 'month' ? MONTHS.map((m, i) => [i, m]) : [[0, 'Q1 (Jan–Mar)'], [3, 'Q2 (Apr–Jun)'], [6, 'Q3 (Jul–Sep)'], [9, 'Q4 (Oct–Dec)']]).map(([i, l]) => `<option value="${i}" ${(p.kind === 'month' ? p.month === i : Math.floor(p.month / 3) * 3 === i) ? 'selected' : ''}>${l}</option>`).join('')}</select>` : ''}
         <select data-pprj><option value="">All projects</option>${ctx.projOptions(ctx.projectId).map(o => `<option value="${esc(o.value)}" ${o.value === ctx.projectId ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>
+        ${cat ? ctx.catSelect(cat) : ''}
         ${cc ? `<select data-pcc><option value="">All cost centres</option>${ctx.ccOptions(ctx.ccId).map(o => `<option value="${esc(o.value)}" ${o.value === ctx.ccId ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>` : ''}
         ${extra}
     </div>`;
@@ -219,6 +270,18 @@ export function wirePeriod(ctx, root, onChange) {
     const m = root.querySelector('[data-pm]'); if (m) m.addEventListener('change', () => { ctx.period.month = Number(m.value); onChange(); });
     const c = root.querySelector('[data-pcc]'); if (c) c.addEventListener('change', () => { ctx.ccId = c.value; onChange(); });
     const pj = root.querySelector('[data-pprj]'); if (pj) pj.addEventListener('change', () => { ctx.projectId = pj.value; onChange(); });
+    wireCat(ctx, root, onChange);
+}
+export function wireCat(ctx, root, onChange) {
+    root.querySelectorAll('[data-pcat]').forEach(c => c.addEventListener('change', () => { ctx.catId = c.value; onChange(); }));
+    root.querySelectorAll('[data-catclear]').forEach(b => b.addEventListener('click', () => { ctx.catId = ''; onChange(); }));
+}
+/** Category bar for the lists (Sales & income, Expenses, Fixed assets). */
+export function catBar(ctx, kinds, what) {
+    const other = ctx.catId && !ctx.catFits(kinds);
+    return `<div class="card bg-fbar bg-catbar"><span class="muted small b">Category</span>${ctx.catSelect(kinds)}
+        ${ctx.catActive(kinds) ? `<button class="btn btn-link btn-sm" data-catclear>✕ Clear</button><span class="muted small">Showing ${esc(what)} in <b>${esc(ctx.catName())}</b>${ctx.catKind() !== 'asset' && !ctx.tools.isLeaf(ctx.catId) ? ' and its sub-categories' : ''} — the list, totals and cards follow it.</span>` : ''}
+        ${other ? `<span class="muted small">The category chosen on another tab (${esc(ctx.catName())}) does not apply here, so all ${esc(what)} are shown.</span>` : ''}</div>`;
 }
 export function periodText(ctx) {
     const p = ctx.period;
@@ -278,6 +341,8 @@ function renderSettings(ctx, body) {
                 D.currencies.map(c => `<tr><td><b>${esc(c.code)}</b>${c.base ? ' ' + badge('base', 'blue') : ''}</td><td class="num">${c.base ? '1' : `1 ${esc(c.code)} = ${esc(c.rate)} ${esc(CFG.baseCurrency)}`}</td>${act('currencies', c.id, !c.base)}</tr>`).join(''), ['Currency', 'Rate'], 'Currency')}
             ${simple('Asset categories', 'Default useful life and method for new fixed assets.', 'assetCats',
                 D.assetCats.sort((a, b) => byText(a.name, b.name)).map(c => `<tr><td><b>${esc(c.name)}</b></td><td>${esc(Math.round((c.lifeMonths || 0) / 12 * 10) / 10)} years</td><td>${c.method === 'declining' ? `Declining ${esc(c.dbRate || '')}%` : 'Straight line'}</td>${act('assetCats', c.id)}</tr>`).join(''), ['Category', 'Useful life', 'Method'], 'Asset category')}
+            ${simple('Ledger accounts · حسابات الأستاذ', 'Balance-sheet accounts for manual journal entries: capital, loans, withdrawals, deposits… Banks, receivables, payables, fixed assets and depreciation accounts are made automatically.', 'ledgerAccounts',
+                D.ledgerAccounts.slice().sort((a, b) => String(a.code || '').localeCompare(String(b.code || ''), undefined, { numeric: true })).map(a => `<tr><td class="muted">${esc(a.code || '')}</td><td><b>${esc(a.name)}</b>${a.nameAr ? ` · <span dir="rtl">${esc(a.nameAr)}</span>` : ''}${a.active === false ? ' ' + badge('Inactive', 'gray') : ''}</td><td>${badge({ asset: 'Asset', liability: 'Liability', equity: 'Equity' }[a.type] || a.type, { asset: 'blue', liability: 'amber', equity: 'violet' }[a.type] || 'gray')}</td>${act('ledgerAccounts', a.id)}</tr>`).join(''), ['Code', 'Account', 'Type'], 'Ledger account')}
             ${invCard(ctx, ed)}
             <div class="card bg-set">
                 <div class="card-head"><div><h3>General</h3><p class="muted small">Rules for the whole module.</p></div>${ed ? '<button class="btn btn-soft btn-sm" data-general>Edit</button>' : ''}</div>
@@ -287,7 +352,7 @@ function renderSettings(ctx, body) {
                     <tr><td>Expenses count in budget and reports</td><td>${CFG.expenseBasis === 'net' ? 'Net amount (tax is recovered)' : 'Total including tax'}</td></tr>
                     <tr><td>Payment methods</td><td>${esc(CFG.paymentMethods.join(', '))}</td></tr>
                     <tr><td>Closed periods</td><td>${CFG.closedUntil ? `Up to and including <b>${esc(monthLabel(CFG.closedUntil))}</b> 🔒` : 'None (every month is open)'}</td></tr>
-                    <tr><td>Numbering</td><td>${esc(CFG.expensePrefix)}-YYYY-#### · ${esc(CFG.incomePrefix)}-YYYY-####</td></tr>
+                    <tr><td>Numbering</td><td>${esc(CFG.expensePrefix)}-YYYY-#### · ${esc(CFG.incomePrefix)}-YYYY-#### · ${esc(CFG.journalPrefix || 'JV')}-YYYY-#### (journal entries)</td></tr>
                     <tr><td>Over-budget alert</td><td>When a category is more than ${esc(CFG.overBudgetAlert)}% over its budget</td></tr>
                 </tbody></table>
             </div>
@@ -384,6 +449,13 @@ const LOOKUPS = {
         { key: 'code', label: 'Code', required: true, placeholder: 'e.g. USD', readonly: !!rec, span: 1 },
         { key: 'rate', label: `Rate (1 unit = ? ${ctx.CFG.baseCurrency})`, type: 'number', step: '0.0001', min: 0, required: true, span: 2, help: 'Used as the default for new entries; each entry can change it.' }
     ] },
+    ledgerAccounts: { label: 'ledger account', fields: () => [
+        { key: 'code', label: 'Code', required: true, placeholder: 'e.g. 3100', span: 1 },
+        { key: 'name', label: 'Name (English)', required: true, span: 2 },
+        { key: 'nameAr', label: 'Name (Arabic)', dir: 'rtl', span: 2 },
+        { key: 'type', label: 'Type', type: 'select', required: true, options: MANUAL_TYPES, span: 1 },
+        { key: 'active', label: 'Active (offered in new journal entries)', type: 'checkbox', default: true, span: 3 }
+    ] },
     assetCats: { label: 'asset category', fields: () => [
         { key: 'name', label: 'Name', required: true, span: 3 },
         { key: 'lifeYears', label: 'Useful life (years)', type: 'number', step: '0.5', min: 0.5, required: true, span: 1 },
@@ -403,6 +475,7 @@ function editLookup(ctx, key, rec) {
             if (list.some(x => normName(x[nameKey]) === normName(d[nameKey]) && (!rec || x.id !== rec.id))) return `"${d[nameKey]}" already exists.`;
             if (key === 'assetCats') { d.lifeMonths = Math.round(Number(d.lifeYears) * 12); delete d.lifeYears; if (d.method === 'declining' && !(d.dbRate > 0)) return 'Enter the declining rate.'; }
             if (key === 'currencies' && !(d.rate > 0)) return 'The rate must be more than 0.';
+            if (key === 'ledgerAccounts') { d.code = String(d.code || '').trim(); if (list.some(x => String(x.code) === d.code && (!rec || x.id !== rec.id)) || ctx.D.accounts.some(a => String(a.code) === d.code) || /^(1[1-5]\d\d|1199|1200|1300|2100|2300|3000|3900)$/.test(d.code)) return `Code ${d.code} is already used. Codes 1100–1599, 2100, 2300, 3000 and 3900 are kept for the automatic accounts.`; }
             if (key === 'projects' && rec && rec.isDefault && !d.isDefault) return 'Choose another project as the default instead (open it and tick "Default").';
             if (key === 'projects' && d.isDefault && d.active === false) return 'The default project must be active.';
             const id = rec ? rec.id : (key === 'currencies' ? d.code : ctx.newKey(key));
@@ -428,6 +501,7 @@ async function deleteLookup(ctx, key, rec) {
     if (key === 'assetCats') used = ctx.D.assets.filter(a => a.categoryId === rec.id).length;
     if (key === 'projects') { if (rec.isDefault) return toast('The default project cannot be deleted.', 'warn'); used = projectUse(ctx, rec.id); }
     if (key === 'taxRates') used = 0; // entries keep their own rate
+    if (key === 'ledgerAccounts') used = ctx.D.journals.filter(j => Object.values(j.lines || {}).some(l => l && l.acc === 'M:' + rec.id)).length;
     if (used) return toast(`"${rec.name || rec.code}" is used by ${used} record(s). Make it inactive or change those first.`, 'warn', 6000);
     if (!await confirmBox(`Delete the ${L.label} "${rec.name || rec.code}"?`)) return;
     await ctx.save(`${key}/${rec.id}`, null, 'Delete', `Deleted ${L.label} ${rec.name || rec.code}`, rec.name || rec.code);
