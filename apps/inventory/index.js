@@ -75,6 +75,10 @@ export function mount(el) {
     const orderInvoices = (oid) => D.invoices.filter(i => i.orderId === oid);
     const orderLabel = (o) => `${o.orderNumber || '(no number)'} — ${o.orderDate || ''} — ${supName(o.supplierId, o.supplierText)} — ${orderItemsText(o).slice(0, 80)}`;
     const isLow = (k) => Number(k.currentQty || 0) < Number(k.minQty || 0);
+    // ---- Inventory value: unit cost (per UOM) × current quantity
+    const costOf = (k) => Number(k.unitCost) > 0 ? Number(k.unitCost) : 0;
+    const valueOf = (k) => round3(Math.max(0, Number(k.currentQty) || 0) * costOf(k));
+    const restockOf = (k) => isLow(k) ? round3((Number(k.minQty || 0) - Math.max(0, Number(k.currentQty) || 0)) * costOf(k)) : 0;
 
     function renderStats() {
         const inv = D.invoices.map(totals);
@@ -83,6 +87,10 @@ export function mount(el) {
             { label: 'Open orders', value: openOrders.length, sub: `${openOrders.filter(o => o.expectedArrival && o.expectedArrival < todayStr()).length} past expected arrival` },
             { label: 'Kits below minimum', value: D.kits.filter(isLow).length, tone: 'red' },
             { label: 'Disposables below minimum', value: D.disposableStock.filter(isLow).length, tone: 'red' },
+            (() => { const all = [...D.kits, ...D.disposableStock], kv = D.kits.reduce((a, k) => a + valueOf(k), 0), dv = D.disposableStock.reduce((a, k) => a + valueOf(k), 0), nc = all.filter(k => !costOf(k)).length;
+                return { label: 'Inventory value', value: fmtMoney(kv + dv), tone: 'blue', sub: `Kits ${fmtMoney(kv, false)} · Disposables ${fmtMoney(dv, false)}${nc ? ` · ${nc} item${nc === 1 ? '' : 's'} without unit cost` : ''}` }; })(),
+            (() => { const low = [...D.kits, ...D.disposableStock].filter(isLow), nc = low.filter(k => !costOf(k)).length;
+                return { label: 'Cost to restock', value: fmtMoney(low.reduce((a, k) => a + restockOf(k), 0)), tone: 'amber', sub: `${low.length} item${low.length === 1 ? '' : 's'} below minimum${nc ? ` · ${nc} without unit cost` : ''}` }; })(),
             { label: 'Total invoiced', value: fmtMoney(inv.reduce((s, t) => s + t.amount, 0)), tone: 'violet' },
             { label: 'Outstanding', value: fmtMoney(inv.reduce((s, t) => s + Math.max(t.balance, 0), 0)), tone: 'amber', sub: `${inv.filter(t => t.overdue).length} overdue invoice(s)` },
             { label: 'Suppliers', value: D.suppliers.length, tone: 'green' }
@@ -254,6 +262,9 @@ export function mount(el) {
                 { key: 'currentQty', label: 'Current qty', type: 'number', render: k => isLow(k) ? `<span class="badge badge-solid-red">${fmtInt(k.currentQty)}</span>` : fmtInt(k.currentQty) },
                 { key: 'minQty', label: 'Minimum', type: 'number' },
                 { key: 'uom', label: 'UOM', filter: true },
+                { key: 'unitCost', label: 'Unit cost', type: 'money', value: k => costOf(k) || null,
+                    render: k => costOf(k) ? `${fmtMoney(costOf(k), false)}${k.lastReceivedAt ? `<div class="muted small" title="Average cost, updated by received invoices">avg · last in ${esc(k.lastReceivedAt)}</div>` : ''}` : '<span class="muted" title="No unit cost yet">—</span>' },
+                { key: 'stockValue', label: 'Stock value', type: 'money', sum: true, sumRender: v => fmtMoney(v, false), value: k => valueOf(k), render: k => costOf(k) ? `<b>${fmtMoney(valueOf(k), false)}</b>` : '<span class="muted">—</span>' },
                 { key: 'stock', label: 'Stock', filter: true, value: k => isLow(k) ? 'Below minimum' : 'OK', render: k => isLow(k) ? badge('Below minimum', 'red') : badge('OK', 'green') },
                 { key: 'autoRequest', label: 'Auto request', filter: true, value: k => k.autoRequest ? 'Yes' : 'No' },
                 { key: 'supplier', label: 'Supplier', filter: true, value: k => supName(k.supplierId) || '—' }
@@ -261,8 +272,8 @@ export function mount(el) {
             selectable: canAdd || canDel,
             bulkActions: [...(canAdd ? [{ key: 'order', label: '📝 Create order for selected', tone: 'primary' }] : []), ...(canDel ? [{ key: 'delete', label: 'Delete selected', tone: 'danger' }] : [])],
             onBulk: (k, rows) => k === 'order' ? editOrder(null, { [S.ids]: rows.map(x => x.id), supplierId: rows[0].supplierId || '' }) : delMany(S.node, rows, S.one),
-            toolbarHtml: canAdd ? `<button class="btn btn-primary btn-sm" data-tool="add">+ Add ${S.one}</button><button class="btn btn-ghost btn-sm" data-tool="import">⬆ Import</button>` : '',
-            onToolbar: t => t === 'add' ? editStock(S, null) : importStock(S),
+            toolbarHtml: (canAdd ? `<button class="btn btn-primary btn-sm" data-tool="add">+ Add ${S.one}</button><button class="btn btn-ghost btn-sm" data-tool="import">⬆ Import</button>` : '') + (canEdit ? '<button class="btn btn-ghost btn-sm" data-tool="suggest" title="Unit costs from the Disposables comparison prices">💡 Suggest unit costs</button>' : ''),
+            onToolbar: t => t === 'add' ? editStock(S, null) : t === 'suggest' ? suggestCosts(S) : importStock(S),
             onRowClick: canEdit ? (k) => editStock(S, k) : null,
             rowActions: () => [canEdit ? actBtn('minus', '➖', 'Use one') + actBtn('plus', '➕', 'Add one') + actBtn('edit', '✏️', 'Edit') : '', canDel ? actBtn('delete', '🗑', 'Delete', 'danger') : ''].join(''),
             onAction: async (a, k) => {
@@ -283,18 +294,61 @@ export function mount(el) {
                 { key: 'minQty', label: 'Minimum quantity', type: 'number', required: true, min: 0 },
                 { key: 'uom', label: 'UOM', type: 'select', options: () => ddOptions('inv_uom', k && k.uom) },
                 { key: 'supplierId', label: 'Supplier', type: 'select', options: supOptions, span: 2 },
+                { key: 'unitCost', label: `Unit cost (${CURRENCY} per UOM)`, type: 'money', min: 0, help: 'For the inventory value. Received invoices with item lines update it to the average cost.' },
                 { key: 'autoRequest', label: 'Auto request', type: 'checkbox' }
             ],
             values: k || { currentQty: 0, minQty: 0 },
             onSave: async (x) => {
                 if (D[S.node].some(o => normName(o.name) === normName(x.name) && (!k || o.id !== k.id))) return `A ${S.one} with this name already exists.`;
                 const id = k ? k.id : push(r(`${base}/${S.node}`)).key;
-                await update(r(`${base}/${S.node}/${id}`), { name: x.name.trim(), currentQty: x.currentQty || 0, minQty: x.minQty || 0, uom: x.uom || '', supplierId: x.supplierId || null, autoRequest: !!x.autoRequest, ...stamp(!k) });
-                audit(MOD, k ? 'Update' : 'Create', `${k ? 'Updated' : 'Added'} ${S.one} ${x.name}`, x.name);
+                const uc = Number(x.unitCost) > 0 ? round3(x.unitCost) : null;
+                await update(r(`${base}/${S.node}/${id}`), { name: x.name.trim(), currentQty: x.currentQty || 0, minQty: x.minQty || 0, uom: x.uom || '', supplierId: x.supplierId || null, autoRequest: !!x.autoRequest, unitCost: uc, ...stamp(!k) });
+                const costTxt = k && costOf(k) !== (uc || 0) ? ` (unit cost ${costOf(k) ? fmtMoney(costOf(k), false) : '—'} → ${uc ? fmtMoney(uc, false) : '—'})` : !k && uc ? ` (unit cost ${fmtMoney(uc, false)})` : '';
+                audit(MOD, k ? 'Update' : 'Create', `${k ? 'Updated' : 'Added'} ${S.one} ${x.name}${costTxt}`, x.name);
                 toast(`${S.One} saved.`);
             }
         });
     }
+    // Unit costs suggested from the Disposables comparison prices (same or similar name); each one is confirmed before saving.
+    function suggestCosts(S) {
+        const tok = (t) => normName(t).replace(/[^\p{L}\p{N} ]+/gu, ' ').split(/\s+/).filter(w => w.length > 2);
+        const priced = D.disposables.filter(d => d.prices && Object.values(d.prices).some(p => Number(p.price) > 0));
+        const sugg = D[S.node].filter(k => !costOf(k)).map(k => {
+            const kn = normName(k.name), kt = new Set(tok(k.name));
+            let best = null;
+            priced.forEach(d => {
+                const dn = normName(d.name), dt = tok(d.name);
+                const score = dn === kn ? 3 : (dn.includes(kn) || kn.includes(dn)) && Math.min(dn.length, kn.length) >= 4 ? 2 : dt.length && dt.filter(w => kt.has(w)).length / Math.max(dt.length, kt.size) >= 0.6 ? 1 : 0;
+                if (!score) return;
+                const own = k.supplierId && d.prices[k.supplierId] && Number(d.prices[k.supplierId].price) > 0 ? [k.supplierId, d.prices[k.supplierId]] : null;
+                const [sid, pr] = own || Object.entries(d.prices).filter(([, p]) => Number(p.price) > 0).sort((a, b) => a[1].price - b[1].price)[0];
+                if (!best || score > best.score) best = { d, score, sid, price: round3(pr.price), uom: pr.uom || '' };
+            });
+            return best ? { k, ...best } : null;
+        }).filter(Boolean).sort((a, b) => b.score - a.score || byText(a.k.name, b.k.name));
+        const noCost = D[S.node].filter(k => !costOf(k)).length;
+        const m = modal({
+            title: `Suggest unit costs · ${S.Many}`, size: 'lg',
+            body: sugg.length ? `<p class="muted small">${sugg.length} of the ${noCost} ${S.many} without a unit cost have a similar item in Disposables comparison. Check each one — the comparison UOM may differ from the stock UOM — change the cost if needed, and tick the ones to save.</p>
+                <div class="dt-scroll"><table class="table"><thead><tr><th><input type="checkbox" data-all checked></th><th>${S.One}</th><th>UOM</th><th>Comparison item</th><th>Supplier · price</th><th class="num" style="width:130px">Unit cost</th></tr></thead><tbody>
+                ${sugg.map((x, i) => `<tr><td><input type="checkbox" data-sg="${i}" ${x.score >= 2 ? 'checked' : ''}></td><td><b>${esc(x.k.name)}</b>${x.score === 3 ? ' ' + badge('Same name', 'green') : x.score === 2 ? ' ' + badge('Similar', 'blue') : ' ' + badge('Check', 'amber')}</td>
+                    <td>${esc(x.k.uom || '—')}</td><td>${esc(x.d.name)}</td><td>${esc(supName(x.sid))} · ${fmtMoney(x.price, false)}${x.uom ? ` / ${esc(x.uom)}` : ''}${x.uom && x.k.uom && normName(x.uom) !== normName(x.k.uom) ? ` <span class="badge badge-amber" title="Different UOM: adjust the cost to the stock UOM">UOM differs</span>` : ''}</td>
+                    <td><input type="number" step="0.001" min="0" class="num" data-cost="${i}" value="${x.price}" style="width:120px"></td></tr>`).join('')}</tbody></table></div>`
+                : `<div class="empty-row">No ${noCost ? `match in Disposables comparison for the ${noCost} ${S.many} without a unit cost` : `${S.many} without a unit cost`}. You can type unit costs in each ${S.one} or use ⬆ Import with a "Unit cost" column.</div>`,
+            footer: `<button class="btn btn-ghost" data-close>Close</button>${sugg.length ? '<button class="btn btn-primary" data-apply>Save ticked unit costs</button>' : ''}`
+        });
+        const all = m.q('[data-all]'); if (all) all.addEventListener('change', () => m.el.querySelectorAll('[data-sg]').forEach(c => { c.checked = all.checked; }));
+        const ap = m.q('[data-apply]');
+        if (ap) ap.addEventListener('click', async () => {
+            const upd = {}; let n = 0;
+            m.el.querySelectorAll('[data-sg]').forEach(c => { if (!c.checked) return; const x = sugg[Number(c.dataset.sg)], v = round3(m.q(`[data-cost="${c.dataset.sg}"]`).value); if (!(v > 0)) return; upd[`${base}/${S.node}/${x.k.id}/unitCost`] = v; n++; });
+            if (!n) return toast('Tick at least one row with a cost.', 'warn');
+            ap.disabled = true; await bulkUpdate(upd);
+            audit(MOD, 'Update', `Set the unit cost of ${n} ${S.many} from Disposables comparison prices`);
+            toast(`${n} unit cost${n === 1 ? '' : 's'} saved.`); m.close();
+        });
+    }
+
     function findSupplierByText(txt) {
         const t = normName(String(txt || '').split(/\s+\(|\s+-\s+/)[0]);
         return t ? D.suppliers.find(s => [s.name, ...(s.aliases || [])].some(n => normName(n) === t)) : null;
@@ -303,7 +357,7 @@ export function mount(el) {
         openImport({
             title: `Import ${S.many}`, uniqueKey: 'name', templateName: S.template,
             fields: [{ key: 'name', label: `${S.One} Name`, required: true, aliases: S.node === 'kits' ? ['test name', 'kit', 'name'] : ['disposable', 'item', 'item name', 'name'] }, { key: 'currentQty', label: 'Current Quantity', type: 'number', aliases: ['current qty', 'qty'] },
-                { key: 'minQty', label: 'Minimum Quantity', type: 'number', aliases: ['min qty', 'minimum'] }, { key: 'uom', label: 'UOM' }, { key: 'autoRequest', label: 'Auto Request', type: 'bool' }, { key: 'supplier', label: 'Supplier', aliases: ['supplier 1'] }],
+                { key: 'minQty', label: 'Minimum Quantity', type: 'number', aliases: ['min qty', 'minimum'] }, { key: 'uom', label: 'UOM' }, { key: 'unitCost', label: 'Unit Cost', type: 'number', aliases: ['unit cost', 'cost', 'unit price', 'price'] }, { key: 'autoRequest', label: 'Auto Request', type: 'bool' }, { key: 'supplier', label: 'Supplier', aliases: ['supplier 1'] }],
             validate: (x) => ({ warning: x.supplier && !findSupplierByText(x.supplier) ? `Supplier "${x.supplier}" not found` : null }),
             modes: [{ value: 'upsert', label: `Add new ${S.many} and update existing ones` }, { value: 'add', label: `Add new ${S.many} only` }],
             onCommit: async (rows, mode) => {
@@ -314,7 +368,7 @@ export function mount(el) {
                     if (ex && mode === 'add') { skipped++; return; }
                     const id = ex ? ex.id : push(r(`${base}/${S.node}`)).key;
                     const s = findSupplierByText(x.supplier);
-                    const rec = { name: ex ? ex.name : x.name, currentQty: x.currentQty ?? (ex ? ex.currentQty : 0), minQty: x.minQty ?? (ex ? ex.minQty : 0), uom: x.uom || (ex ? ex.uom : ''), autoRequest: !!x.autoRequest, supplierId: s ? s.id : (ex ? ex.supplierId || null : null), ...stamp(!ex) };
+                    const rec = { name: ex ? ex.name : x.name, currentQty: x.currentQty ?? (ex ? ex.currentQty : 0), minQty: x.minQty ?? (ex ? ex.minQty : 0), uom: x.uom || (ex ? ex.uom : ''), unitCost: Number(x.unitCost) > 0 ? round3(x.unitCost) : (ex && ex.unitCost ? ex.unitCost : null), autoRequest: !!x.autoRequest, supplierId: s ? s.id : (ex ? ex.supplierId || null : null), ...stamp(!ex) };
                     Object.entries(rec).forEach(([f, v]) => { upd[`${base}/${S.node}/${id}/${f}`] = v; });
                     ex ? updated++ : added++;
                 });
@@ -454,12 +508,61 @@ export function mount(el) {
         });
     }
 
+    // ================= Receiving stock from invoices =================
+    // Invoice item lines: [{ item: 'kits:<id>' | 'disposableStock:<id>', qty, price }] (price per the item's UOM).
+    // When the invoice is Received, the quantities are added to stock and the unit cost becomes the weighted average:
+    //   new cost = (qty on hand × old cost + qty received × price) ÷ (qty on hand + qty received)
+    // invoice.stockApplied = { at, by, lines: [{ node, id, name, qty, price, prevQty, prevCost }] } so it can be undone exactly.
+    const invLines = (i) => (Array.isArray(i && i.lines) ? i.lines : Object.values((i && i.lines) || {})).filter(l => l && l.item);
+    const itemOf = (key) => { const [node, id] = String(key || '').split(':'); const k = (D[node] || []).find(x => x.id === id); return k ? { node, id, k } : null; };
+    const itemOptions = (cur) => [['kits', 'Kits'], ['disposableStock', 'Disposables']].map(([node, label]) => {
+        const xs = [...D[node]].sort((a, b) => byText(a.name, b.name));
+        return xs.length ? `<optgroup label="${label}">${xs.map(k => `<option value="${node}:${esc(k.id)}" ${`${node}:${k.id}` === cur ? 'selected' : ''}>${esc(k.name)}${k.uom ? ` (${esc(k.uom)})` : ''}</option>`).join('')}</optgroup>` : '';
+    }).join('');
+    function stockApplyUpdates(lines, date) {
+        const upd = {}, state = new Map(), applied = [];
+        lines.forEach(l => {
+            const it = itemOf(l.item); if (!it) return;
+            const key = `${it.node}/${it.id}`;
+            const st = state.get(key) || { qty: Math.max(0, Number(it.k.currentQty) || 0), cost: costOf(it.k) };
+            const q = Number(l.qty) || 0, price = Number(l.price) > 0 ? round3(l.price) : 0;
+            if (!(q > 0)) return;
+            const nq = round3(st.qty + q);
+            const nc = price ? (st.qty > 0 && st.cost > 0 ? round3((st.qty * st.cost + q * price) / nq) : price) : st.cost;
+            applied.push({ node: it.node, id: it.id, name: it.k.name, qty: q, price, prevQty: st.qty, prevCost: st.cost || 0 });
+            state.set(key, { qty: nq, cost: nc });
+            upd[`${base}/${key}/currentQty`] = nq;
+            if (nc) upd[`${base}/${key}/unitCost`] = nc;
+            if (price) { upd[`${base}/${key}/lastPrice`] = price; upd[`${base}/${key}/lastReceivedAt`] = date; }
+        });
+        return { upd, applied };
+    }
+    function stockUndoUpdates(appliedLines) {
+        const upd = {}, state = new Map();
+        [...appliedLines].reverse().forEach(a => {
+            const k = (D[a.node] || []).find(x => x.id === a.id); if (!k) return;
+            const key = `${a.node}/${a.id}`;
+            const st = state.get(key) || { qty: Math.max(0, Number(k.currentQty) || 0), cost: costOf(k) };
+            const nq = round3(Math.max(0, st.qty - a.qty));
+            let nc = st.cost;
+            if (a.price) { nc = nq > 0 && st.cost > 0 ? round3((st.qty * st.cost - a.qty * a.price) / nq) : a.prevCost; if (!(nc > 0)) nc = a.prevCost; }
+            state.set(key, { qty: nq, cost: nc });
+            upd[`${base}/${key}/currentQty`] = nq;
+            upd[`${base}/${key}/unitCost`] = nc > 0 ? nc : null;
+        });
+        return upd;
+    }
+
     function editInvoice(inv, opt = {}) {
         const isNew = !inv;
         const orders = [...D.orders].filter(o => o.status !== 'Cancelled' || (inv && inv.orderId === o.id)).sort((a, b) => byText(b.orderNumber, a.orderNumber));
         const v = inv ? { ...inv } : { orderId: opt.orderId || '', invoiceDate: todayStr(), receiptStatus: 'Pending' };
         if (!inv && opt.orderId) { const o = D.orders.find(x => x.id === opt.orderId); if (o) { v.supplierId = o.supplierId; v.description = orderItemsText(o); } }
         const pays = inv ? payments(inv).map(p => ({ ...p })) : [];
+        const applied = inv && inv.stockApplied && inv.stockApplied.lines ? inv.stockApplied : null;
+        let undoStock = false;
+        const orderLines = (o) => o ? [...(o.kitIds || []).map(id => 'kits:' + id), ...(o.stockDisposableIds || []).map(id => 'disposableStock:' + id)].filter(itemOf).map(item => ({ item, qty: '', price: costOf(itemOf(item).k) || '' })) : [];
+        const lines0 = inv ? invLines(inv) : orderLines(D.orders.find(x => x.id === opt.orderId));
         if (opt.addPayment) { const t = totals(inv); pays.push({ date: todayStr(), amount: t.balance > 0 ? t.balance : '', method: ddItems('inv_payMethod').includes('Bank Transfer') ? 'Bank Transfer' : (ddItems('inv_payMethod')[0] || ''), reference: '' }); }
         const fileBlock = (kind, label) => `<div class="field span-1"><label>${label}</label><input type="file" data-file="${kind}" accept=".pdf,image/*,.doc,.docx,.xls,.xlsx">
             ${inv && inv[kind] ? `<div class="help">Current: <a href="#" data-open="${kind}">${esc(inv[kind].name)}</a> · <label class="check small"><input type="checkbox" data-remove="${kind}"> Remove</label></div>` : '<div class="help">PDF, image, Word or Excel, up to 15 MB.</div>'}</div>`;
@@ -477,6 +580,12 @@ export function mount(el) {
             ],
             values: v,
             extraBody: `<div class="form-grid" style="margin-top:12px">${fileBlock('invoiceFile', 'Invoice file')}${fileBlock('receiptFile', 'Receipt file')}</div>
+                <h4>Items received <span class="muted small" style="font-weight:500">— optional: when Receipt status is <b>Received</b>, these quantities are added to stock and update the unit cost. Lines left without a quantity are ignored.</span></h4>
+                <div id="ln-applied"></div>
+                <div class="form-grid ln-head muted small" style="grid-template-columns:1fr 110px 130px 110px 36px;margin-bottom:4px"><span>Kit or disposable (UOM)</span><span>Quantity</span><span>Unit price (${CURRENCY})</span><span>Total</span><span></span></div>
+                <div id="ln-rows"></div>
+                <button type="button" class="btn btn-soft btn-sm" id="ln-add">+ Add item</button>
+                <div class="calc-total" id="ln-sum"></div>
                 <h4>Payments</h4><div id="pay-rows"></div>
                 <button type="button" class="btn btn-soft btn-sm" id="pay-add">+ Add payment</button>
                 <div class="calc-total" id="pay-sum"></div>`,
@@ -499,12 +608,46 @@ export function mount(el) {
                     mm.q('#pay-sum').innerHTML = `<span>Paid ${fmtMoney(t.paid)} of ${fmtMoney(t.amount)} · ${payBadge(t)}</span><b>${fmtMoney(t.balance)}</b>`;
                 };
                 pays.forEach(addRow);
+                // ---- item lines
+                const lrows = mm.q('#ln-rows');
+                const lsum = () => {
+                    const tot = round3([...lrows.querySelectorAll('.ln-row')].reduce((a, d) => a + (Number(d.querySelector('.l-qty').value) || 0) * (Number(d.querySelector('.l-price').value) || 0), 0));
+                    lrows.querySelectorAll('.ln-row').forEach(d => { d.querySelector('.l-tot').textContent = fmtMoney((Number(d.querySelector('.l-qty').value) || 0) * (Number(d.querySelector('.l-price').value) || 0), false); });
+                    const amt = Number(mm.q('[name=amount]').value) || 0, n = lrows.querySelectorAll('.ln-row').length;
+                    mm.q('#ln-sum').innerHTML = n ? `<span>Items total ${fmtMoney(tot)}${amt ? ` · invoice amount ${fmtMoney(amt)}${Math.abs(amt - tot) > 0.0005 ? ` · <span class="muted">difference ${fmtMoney(amt - tot, false)} (tax, delivery…)</span>` : ' ✓'}` : ''}</span>` : '<span class="muted small">No items — the stock is not changed by this invoice.</span>';
+                };
+                const lock = () => !!applied && !undoStock;
+                const addLine = (l = {}) => {
+                    const d = document.createElement('div');
+                    d.className = 'form-grid ln-row'; d.style.cssText = 'grid-template-columns:1fr 110px 130px 110px 36px;margin-bottom:6px;align-items:center';
+                    d.innerHTML = `<select class="l-item"><option value="">— Kit or disposable —</option>${itemOptions(l.item)}</select>
+                        <input type="number" step="0.001" min="0" class="l-qty" placeholder="Qty" value="${esc(l.qty ?? '')}">
+                        <input type="number" step="0.001" min="0" class="l-price" placeholder="Unit price" value="${esc(l.price ?? '')}">
+                        <span class="l-tot num muted"></span><button type="button" class="icon-btn danger" title="Remove">✕</button>`;
+                    d.querySelector('button').addEventListener('click', () => { d.remove(); lsum(); });
+                    d.querySelector('.l-item').addEventListener('change', e => { const it = itemOf(e.target.value), pr = d.querySelector('.l-price'); if (it && !pr.value && costOf(it.k)) pr.value = costOf(it.k); lsum(); });
+                    d.addEventListener('input', lsum);
+                    if (lock()) d.querySelectorAll('select, input, button').forEach(x => { x.disabled = true; });
+                    lrows.appendChild(d); lsum();
+                };
+                const paintApplied = () => {
+                    const box = mm.q('#ln-applied');
+                    box.innerHTML = applied ? (undoStock ? `<div class="notice notice-warn small">The stock update will be undone when you save, and the items below added again if Receipt status is Received. <button type="button" class="btn btn-link btn-sm" id="ln-keep">Keep it</button></div>`
+                        : `<div class="notice notice-info small">✓ Added to stock on ${esc(String(applied.at || '').slice(0, 10))}${applied.by ? ' by ' + esc(applied.by) : ''}: ${applied.lines.map(a => `${esc(a.name)} +${fmtInt(a.qty)}`).join(', ')}. ${canEdit ? '<button type="button" class="btn btn-link btn-sm" id="ln-undo">Undo the stock update to change the items</button>' : ''}</div>`) : '';
+                    const u = box.querySelector('#ln-undo'); if (u) u.addEventListener('click', () => { undoStock = true; paintApplied(); lrows.querySelectorAll('select, input, button').forEach(x => { x.disabled = false; }); mm.q('#ln-add').disabled = false; });
+                    const k = box.querySelector('#ln-keep'); if (k) k.addEventListener('click', () => { undoStock = false; paintApplied(); lrows.innerHTML = ''; lines0.forEach(addLine); mm.q('#ln-add').disabled = true; });
+                };
+                lines0.forEach(addLine); paintApplied(); lsum();
+                mm.q('#ln-add').disabled = lock();
+                mm.q('#ln-add').addEventListener('click', () => addLine());
+                mm.q('[name=amount]').addEventListener('input', lsum);
                 mm.q('#pay-add').addEventListener('click', () => addRow({ amount: Math.max(0, (Number(mm.q('[name=amount]').value) || 0) - [...rows.querySelectorAll('.p-amt')].reduce((s, i) => s + (Number(i.value) || 0), 0)) || '' }));
                 mm.q('[name=amount]').addEventListener('input', sum); mm.q('[name=dueDate]').addEventListener('input', sum);
                 mm.q('[name=orderId]').addEventListener('change', e => {
                     const o = D.orders.find(x => x.id === e.target.value); if (!o) return;
                     if (o.supplierId) mm.q('[name=supplierId]').value = o.supplierId;
                     const ds = mm.q('[name=description]'); if (!ds.value.trim()) ds.value = orderItemsText(o);
+                    if (!lock() && !lrows.querySelector('.ln-row')) orderLines(o).forEach(addLine);
                 });
                 mm.el.querySelectorAll('[data-open]').forEach(a => a.addEventListener('click', ev => { ev.preventDefault(); openFile(inv[a.dataset.open]); }));
                 if (opt.addPayment) setTimeout(() => { const last = rows.querySelector('.pay-row:last-child .p-amt'); last && last.focus(); }, 80);
@@ -518,9 +661,18 @@ export function mount(el) {
                 const t = totals({ amount: x.amount, payments: pay });
                 if (t.status === 'Overpaid' && !await confirmBox(`Payments (${fmtMoney(t.paid)}) are more than the invoice amount (${fmtMoney(t.amount)}). Save anyway?`, { ok: 'Save anyway', tone: 'warn' })) return 'Not saved.';
                 for (const k of ['invoiceFile', 'receiptFile']) { const f = mm.q(`[data-file=${k}]`).files[0]; if (f && f.size > MAX_FILE) return `"${f.name}" is larger than 15 MB.`; }
+                // only lines with a quantity count; prefilled lines left without a quantity are ignored
+                const lines = [...mm.el.querySelectorAll('.ln-row')].map(d => ({ item: d.querySelector('.l-item').value, qty: round3(d.querySelector('.l-qty').value), price: round3(d.querySelector('.l-price').value) })).filter(l => l.qty > 0);
+                const lineErr = lines.find(l => !l.item) ? 'Choose the kit or disposable on every item line that has a quantity.' : '';
+                if (lineErr) return lineErr;
+                const received = (x.receiptStatus || 'Pending') === 'Received';
+                const doUndo = applied && (undoStock || !received);
+                if (applied && !undoStock && !received && !await confirmBox(`Receipt status is no longer "Received": take the received quantities (${applied.lines.map(a => `${a.name} ${fmtInt(a.qty)}`).join(', ')}) back out of stock?`, { ok: 'Take them out', tone: 'warn' })) return 'Not saved.';
+                const doApply = received && lines.length && (!applied || doUndo);
                 const id = inv ? inv.id : push(r(base + '/invoices')).key;
                 const o = D.orders.find(z => z.id === x.orderId);
-                const rec = { orderId: x.orderId, orderNumber: o ? o.orderNumber : '', supplierId: x.supplierId, invoiceNumber: x.invoiceNumber.trim(), invoiceDate: x.invoiceDate, dueDate: x.dueDate || '', amount: round3(x.amount), receiptStatus: x.receiptStatus || 'Pending', description: x.description || '', payments: pay };
+                const rec = { orderId: x.orderId, orderNumber: o ? o.orderNumber : '', supplierId: x.supplierId, invoiceNumber: x.invoiceNumber.trim(), invoiceDate: x.invoiceDate, dueDate: x.dueDate || '', amount: round3(x.amount), receiptStatus: x.receiptStatus || 'Pending', description: x.description || '', payments: pay,
+                    lines: applied && !doUndo ? invLines(inv) : lines.length ? lines : null };
                 const toDelete = [];
                 for (const k of ['invoiceFile', 'receiptFile']) {
                     const f = mm.q(`[data-file=${k}]`).files[0], old = inv && inv[k];
@@ -528,7 +680,18 @@ export function mount(el) {
                     if (f) { rec[k] = await uploadFile(id, k, f); if (old) toDelete.push(old); }
                     else if (rm && rm.checked) { rec[k] = null; if (old) toDelete.push(old); }
                 }
-                await update(r(`${base}/invoices/${id}`), { ...rec, ...stamp(isNew) });
+                // stock: undo the earlier receipt if needed, then add the received items (one database write)
+                let stockUpd = {}, appliedNow = null, stockMsg = '';
+                if (doUndo) { stockUpd = stockUndoUpdates(applied.lines); rec.stockApplied = null; stockMsg = `took back out of stock ${applied.lines.map(a => `${a.name} ${fmtInt(a.qty)}`).join(', ')}`; }
+                if (doApply) {
+                    if (doUndo) applied.lines.forEach(a => { const k = (D[a.node] || []).find(z => z.id === a.id); if (k) { const key = `${a.node}/${a.id}`; k.currentQty = stockUpd[`${base}/${key}/currentQty`]; k.unitCost = stockUpd[`${base}/${key}/unitCost`]; } });
+                    const res = stockApplyUpdates(lines, x.invoiceDate);
+                    Object.assign(stockUpd, res.upd); appliedNow = res.applied;
+                    rec.stockApplied = { at: new Date().toISOString(), by: actor(), lines: appliedNow };
+                    stockMsg = [stockMsg, `added to stock ${appliedNow.map(a => `${a.name} +${fmtInt(a.qty)}${a.price ? ` @ ${fmtMoney(a.price, false)}` : ''}`).join(', ')}`].filter(Boolean).join('; ');
+                }
+                await update(r('/'), { ...stockUpd, ...Object.fromEntries(Object.entries({ ...rec, ...stamp(isNew) }).map(([f, v]) => [`${base}/invoices/${id}/${f}`, v])) });
+                if (stockMsg) audit(MOD, 'Update', `Invoice ${rec.invoiceNumber}: ${stockMsg}`, rec.invoiceNumber);
                 for (const f of toDelete) await deleteFile(f);
                 audit(MOD, isNew ? 'Create' : 'Update', `${isNew ? 'Added' : 'Updated'} invoice ${rec.invoiceNumber} (${fmtMoney(rec.amount)}, paid ${fmtMoney(t.paid)})`, rec.invoiceNumber);
                 toast(isNew ? 'Invoice saved.' : 'Invoice updated.');
@@ -539,7 +702,12 @@ export function mount(el) {
 
     async function deleteInvoice(i) {
         if (!await confirmBox(`Delete invoice ${i.invoiceNumber}? Its payments and files are deleted too.`)) return;
-        await update(r('/'), { [`${base}/invoices/${i.id}`]: null });
+        let upd = {};
+        if (i.stockApplied && i.stockApplied.lines && await confirmBox(`This invoice added ${i.stockApplied.lines.map(a => `${a.name} +${fmtInt(a.qty)}`).join(', ')} to stock. Take those quantities back out of stock too?`, { ok: 'Yes, take them out', cancel: 'No, keep the stock' })) {
+            upd = stockUndoUpdates(i.stockApplied.lines);
+            audit(MOD, 'Update', `Invoice ${i.invoiceNumber} deleted: took back ${i.stockApplied.lines.map(a => `${a.name} ${fmtInt(a.qty)}`).join(', ')}`, i.invoiceNumber);
+        }
+        await update(r('/'), { ...upd, [`${base}/invoices/${i.id}`]: null });
         await deleteFile(i.invoiceFile); await deleteFile(i.receiptFile);
         audit(MOD, 'Delete', `Deleted invoice ${i.invoiceNumber}`, i.invoiceNumber); toast('Invoice deleted.');
     }
@@ -554,6 +722,7 @@ export function mount(el) {
                 <div><div class="k">Order</div>${o ? `${esc(o.orderNumber)} — ${esc(orderItemsText(o).slice(0, 80))}` : esc(i.orderNumber || '—')}</div><div><div class="k">Receipt</div>${badge(i.receiptStatus || 'Pending', i.receiptStatus === 'Received' ? 'green' : 'gray')}</div>
                 <div style="grid-column:1/-1"><div class="k">Description</div>${esc(i.description || '—')}</div>
                 <div><div class="k">Invoice file</div>${i.invoiceFile ? `<a href="#" data-open="invoiceFile">📄 ${esc(i.invoiceFile.name)}</a>` : '—'}</div><div><div class="k">Receipt file</div>${i.receiptFile ? `<a href="#" data-open="receiptFile">🧾 ${esc(i.receiptFile.name)}</a>` : '—'}</div></div>
+                ${invLines(i).length ? `<h4>Items received ${i.stockApplied ? badge('Added to stock', 'green') : badge(i.receiptStatus === 'Received' ? 'Not added' : 'Added when Received', 'gray')}</h4><table class="table"><thead><tr><th>Item</th><th class="num">Qty</th><th class="num">Unit price</th><th class="num">Total</th></tr></thead><tbody>${invLines(i).map(l => { const it = itemOf(l.item); return `<tr><td>${it ? esc(it.k.name) : '<span class="muted">(deleted item)</span>'}${it && it.k.uom ? ` <span class="muted small">${esc(it.k.uom)}</span>` : ''}</td><td class="num">${fmtInt(l.qty)}</td><td class="num">${l.price ? fmtMoney(l.price, false) : '—'}</td><td class="num">${fmtMoney((Number(l.qty) || 0) * (Number(l.price) || 0), false)}</td></tr>`; }).join('')}</tbody></table>` : ''}
                 <h4>Payments</h4>${payments(i).length ? `<table class="table"><thead><tr><th>Date</th><th class="num">Amount</th><th>Method</th><th>Reference</th></tr></thead><tbody>${payments(i).sort((a, b) => byText(a.date, b.date)).map(p => `<tr><td>${esc(p.date)}</td><td class="num">${fmtMoney(p.amount, false)}</td><td>${esc(p.method)}</td><td>${esc(p.reference)}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">No payments yet.</p>'}`,
             footer: `${canEdit ? '<button class="btn btn-success" data-x="pay">💵 Record payment</button><button class="btn btn-ghost" data-x="edit">✏️ Edit</button>' : ''}<button class="btn btn-ghost" data-close>Close</button>`
         });
