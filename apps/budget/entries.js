@@ -6,9 +6,9 @@ import { DataTable, actBtn } from '../../core/table.js';
 import { esc, byText, normName, addMonths, parseDate } from '../../core/util.js';
 import { toast, confirmBox, modal, formHtml, readForm, validateRequired, statCards, badge, formModal } from '../../core/ui.js';
 import { openImport } from '../../core/importer.js';
-import { entryTotals, payList, r3, ymOf, recurringDue, sum } from './calc.js?v=2026.12.27-1';
-import { statusBadge, statusText, amt, budgetLeft, monthLabel, invStatusText, catBar, wireCat } from './index.js?v=2026.12.27-1';
-import { invCfg } from './invsync.js?v=2026.12.27-1';
+import { entryTotals, payList, r3, ymOf, recurringDue, sum } from './calc.js?v=2026.12.28-1';
+import { statusBadge, statusText, amt, budgetLeft, monthLabel, invStatusText, catBar, wireCat } from './index.js?v=2026.12.28-1';
+import { invCfg } from './invsync.js?v=2026.12.28-1';
 
 export function render(ctx, body, tab) {
     const isExp = tab === 'expenses';
@@ -22,15 +22,18 @@ export function render(ctx, body, tab) {
     const invLine = () => { const el = body.querySelector('#en-inv'); if (el) el.innerHTML = invCfg(ctx).on ? `🔗 Lab Inventory link: ${esc(invStatusText(ctx))}` : ''; };
     const all = () => ctx.D[K.coll];
     // through the Category filter (a ${K.accType} category with its sub-categories)
-    const list = () => ctx.catActive([K.accType]) ? all().filter(e => ctx.catMatchAcc(e.accountId)) : all();
-    const paintCat = () => { const el = body.querySelector('#en-cat'); el.innerHTML = catBar(ctx, [K.accType], isExp ? 'expenses' : 'income entries'); wireCat(ctx, el, refresh); };
+    // through the Year picker (this year by default; "All years" shows everything) and the Category filter
+    const list = () => all().filter(e => (!ctx.listYear || String(e.date || '').startsWith(ctx.listYear)) && (!ctx.catActive([K.accType]) || ctx.catMatchAcc(e.accountId)));
+    const paintCat = () => { const el = body.querySelector('#en-cat'); el.innerHTML = catBar(ctx, [K.accType], isExp ? 'expenses' : 'income entries', all().map(e => String(e.date || '').slice(0, 4))); wireCat(ctx, el, refresh); };
     const T = (e) => entryTotals(e, ctx.today);
     const srcText = (e) => [...new Set(payList(e).map(p => ctx.srcName(p.sourceId)).filter(Boolean))].join(', ');
 
     function stats() {
-        const y = ctx.today.slice(0, 4);
-        const rows = list().filter(e => String(e.date).startsWith(y)).map(T);
-        const open = list().map(T).filter(t => t.balance > 0.0005);
+        // totals for the chosen year (this year when "All years"); unpaid always covers every year
+        const y = ctx.listYear || ctx.today.slice(0, 4);
+        const byCat = all().filter(e => !ctx.catActive([K.accType]) || ctx.catMatchAcc(e.accountId));
+        const rows = byCat.filter(e => String(e.date).startsWith(y)).map(T);
+        const open = byCat.map(T).filter(t => t.balance > 0.0005);
         body.querySelector('#en-stats').innerHTML = statCards([
             { label: `${isExp ? 'Expenses' : 'Income'} ${y}`, html: ctx.moneyH(sum(rows.map(t => isExp ? t.totalBase : t.netBase))), tone: isExp ? 'amber' : 'green', sub: `${rows.length} entries${isExp ? '' : ' · before tax'}` },
             { label: isExp ? `Paid ${y}` : `Received ${y}`, html: ctx.moneyH(sum(rows.map(t => t.paidBase))), tone: 'blue' },

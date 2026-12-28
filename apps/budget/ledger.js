@@ -4,8 +4,8 @@
 // withdrawals, corrections and anything that is not an expense, income, transfer or asset.
 import { esc } from '../../core/util.js';
 import { toast, confirmBox, modal, badge, formHtml, readForm, validateRequired } from '../../core/ui.js';
-import { ledgerAccounts, ledgerTx, trialBalance, LEDGER_TYPES, periodMonths, r3, sum } from './calc.js?v=2026.12.27-1';
-import { periodBar, wirePeriod, periodText, periodDates, amt } from './index.js?v=2026.12.27-1';
+import { ledgerAccounts, ledgerTx, trialBalance, LEDGER_TYPES, periodMonths, r3, sum } from './calc.js?v=2026.12.28-1';
+import { periodBar, wirePeriod, periodText, periodDates, amt } from './index.js?v=2026.12.28-1';
 
 const VIEWS = [['journal', 'Journal', 'دفتر اليومية'], ['gl', 'General ledger', 'دفتر الأستاذ'], ['tb', 'Trial balance', 'ميزان المراجعة'], ['bs', 'Balance sheet', 'الميزانية العمومية']];
 const KIND_TONE = { Expense: 'amber', Income: 'green', Transfer: 'blue', Opening: 'gray', Asset: 'violet', Depreciation: 'violet', Manual: 'teal' };

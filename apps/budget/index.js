@@ -11,15 +11,15 @@ import { can, tabAllowed, isSuperAdmin } from '../../core/session.js';
 import { esc, todayStr, objToList, fmtMoney, byText, normName } from '../../core/util.js';
 import { toast, confirmBox, formModal, tabBar, pageHeader, badge } from '../../core/ui.js';
 import { audit, stamp } from '../../core/store.js';
-import { DEFAULT_SETTINGS, SOURCE_KINDS, accountTools, ymOf, MONTHS, DEP_ACCOUNT, entryTotals, budgetLines, MANUAL_TYPES } from './calc.js?v=2026.12.27-1';
-import { startInvSync, invCfg, methodKey, knownMethods } from './invsync.js?v=2026.12.27-1';
+import { DEFAULT_SETTINGS, SOURCE_KINDS, accountTools, ymOf, MONTHS, DEP_ACCOUNT, entryTotals, budgetLines, MANUAL_TYPES } from './calc.js?v=2026.12.28-1';
+import { startInvSync, invCfg, methodKey, knownMethods } from './invsync.js?v=2026.12.28-1';
 
 export const MOD = 'Budget';
 export const BUDGET_TABS = [['dashboard', 'Dashboard'], ['plan', 'Budget plan'], ['income', 'Sales & income'], ['expenses', 'Expenses'], ['payments', 'Payments'], ['assets', 'Fixed assets'], ['ledger', 'Ledger · Debit / Credit'], ['reports', 'Reports'], ['settings', 'Settings']];
 const VIEWS = {
-    dashboard: () => import('./dashboard.js?v=2026.12.27-1'), plan: () => import('./plan.js?v=2026.12.27-1'), income: () => import('./entries.js?v=2026.12.27-1'), expenses: () => import('./entries.js?v=2026.12.27-1'),
-    payments: () => import('./payments.js?v=2026.12.27-1'), assets: () => import('./assets.js?v=2026.12.27-1'), reports: () => import('./reports.js?v=2026.12.27-1'),
-    ledger: () => import('./ledger.js?v=2026.12.27-1')
+    dashboard: () => import('./dashboard.js?v=2026.12.28-1'), plan: () => import('./plan.js?v=2026.12.28-1'), income: () => import('./entries.js?v=2026.12.28-1'), expenses: () => import('./entries.js?v=2026.12.28-1'),
+    payments: () => import('./payments.js?v=2026.12.28-1'), assets: () => import('./assets.js?v=2026.12.28-1'), reports: () => import('./reports.js?v=2026.12.28-1'),
+    ledger: () => import('./ledger.js?v=2026.12.28-1')
 };
 
 // ---------- Starter settings (created once, then fully editable) ----------
@@ -70,7 +70,7 @@ export function mount(el) {
         canAdd: can('budget', 'add'), canEdit: can('budget', 'edit'), canDel: can('budget', 'delete'), superAdmin: isSuperAdmin(),
         D: emptyData(), CFG: { ...DEFAULT_SETTINGS }, tools: accountTools([]),
         // period shared by Dashboard, Payments and Reports
-        period: { kind: 'ytd', year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) - 1 }, ccId: '', projectId: '', catId: '',
+        period: { kind: 'ytd', year: Number(today.slice(0, 4)), month: Number(today.slice(5, 7)) - 1 }, ccId: '', projectId: '', catId: '', listYear: today.slice(0, 4),
         planYear: Number(today.slice(0, 4))
     };
     let tab = tabs[0][0], view = null, loaded = false, seeding = false, migrating = false, ledgerSeeding = false, renderToken = 0, invStop = null;
@@ -275,11 +275,14 @@ export function wirePeriod(ctx, root, onChange) {
 export function wireCat(ctx, root, onChange) {
     root.querySelectorAll('[data-pcat]').forEach(c => c.addEventListener('change', () => { ctx.catId = c.value; onChange(); }));
     root.querySelectorAll('[data-catclear]').forEach(b => b.addEventListener('click', () => { ctx.catId = ''; onChange(); }));
+    root.querySelectorAll('[data-lyear]').forEach(s => s.addEventListener('change', () => { ctx.listYear = s.value; onChange(); }));
 }
 /** Category bar for the lists (Sales & income, Expenses, Fixed assets). */
-export function catBar(ctx, kinds, what) {
+export function catBar(ctx, kinds, what, years = null) {
     const other = ctx.catId && !ctx.catFits(kinds);
-    return `<div class="card bg-fbar bg-catbar"><span class="muted small b">Category</span>${ctx.catSelect(kinds)}
+    const yr = years ? `<span class="muted small b">Year</span><select data-lyear class="${ctx.listYear ? 'bg-catsel on' : ''}">${[...new Set([String(Number(ctx.today.slice(0, 4))), ...years.map(String), ...(ctx.listYear ? [ctx.listYear] : [])])].filter(y => /^\d{4}$/.test(y)).sort().reverse()
+        .map(y => `<option value="${y}" ${y === ctx.listYear ? 'selected' : ''}>${y}</option>`).join('')}<option value="" ${!ctx.listYear ? 'selected' : ''}>All years</option></select>` : '';
+    return `<div class="card bg-fbar bg-catbar">${yr}<span class="muted small b">Category</span>${ctx.catSelect(kinds)}
         ${ctx.catActive(kinds) ? `<button class="btn btn-link btn-sm" data-catclear>✕ Clear</button><span class="muted small">Showing ${esc(what)} in <b>${esc(ctx.catName())}</b>${ctx.catKind() !== 'asset' && !ctx.tools.isLeaf(ctx.catId) ? ' and its sub-categories' : ''} — the list, totals and cards follow it.</span>` : ''}
         ${other ? `<span class="muted small">The category chosen on another tab (${esc(ctx.catName())}) does not apply here, so all ${esc(what)} are shown.</span>` : ''}</div>`;
 }

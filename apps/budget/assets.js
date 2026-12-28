@@ -3,9 +3,9 @@
 import { DataTable, actBtn } from '../../core/table.js';
 import { esc, downloadBlob, safeFileName } from '../../core/util.js';
 import { toast, confirmBox, formModal, modal, statCards, badge } from '../../core/ui.js';
-import { depreciationSchedule, assetState, depByMonth, r3, sum, ymOf } from './calc.js?v=2026.12.27-1';
-import { meter } from './charts.js?v=2026.12.27-1';
-import { amt, monthLabel, catBar, wireCat } from './index.js?v=2026.12.27-1';
+import { depreciationSchedule, assetState, depByMonth, r3, sum, ymOf } from './calc.js?v=2026.12.28-1';
+import { meter } from './charts.js?v=2026.12.28-1';
+import { amt, monthLabel, catBar, wireCat } from './index.js?v=2026.12.28-1';
 
 const STATUS_TONE = { Active: 'green', 'Fully depreciated': 'amber', Disposed: 'gray', 'Not in use yet': 'blue' };
 

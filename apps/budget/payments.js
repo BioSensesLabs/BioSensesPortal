@@ -2,9 +2,9 @@
 import { DataTable } from '../../core/table.js';
 import { esc, byText } from '../../core/util.js';
 import { toast, confirmBox, formModal, badge } from '../../core/ui.js';
-import { movements, sourceBalances, periodMonths, r3, sum, MONTHS, zeros, entryTotals } from './calc.js?v=2026.12.27-1';
-import { barChart, donut, PALETTE } from './charts.js?v=2026.12.27-1';
-import { periodBar, wirePeriod, periodText, periodDates, amt, amt0 } from './index.js?v=2026.12.27-1';
+import { movements, sourceBalances, periodMonths, r3, sum, MONTHS, zeros, entryTotals } from './calc.js?v=2026.12.28-1';
+import { barChart, donut, PALETTE } from './charts.js?v=2026.12.28-1';
+import { periodBar, wirePeriod, periodText, periodDates, amt, amt0 } from './index.js?v=2026.12.28-1';
 
 export function render(ctx, body) {
     let table = null, view = 'out';
