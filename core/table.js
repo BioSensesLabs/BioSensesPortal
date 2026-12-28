@@ -13,7 +13,12 @@ export class DataTable {
         this.el = el;
         this.o = Object.assign({ pageSize: 50, emptyText: 'No records yet.', exportName: 'export', selectable: false, bulkActions: [] }, opts);
         this.rows = [];
-        this.state = { q: '', filters: {}, sort: this.o.initialSort || null, page: 0, pageSize: this.o.pageSize, selected: new Set() };
+        this.state = { q: '', filters: {}, sort: this.o.initialSort || null, page: 0, pageSize: this.o.pageSize, selected: new Set(), grouped: false, collapsed: new Set() };
+        // Optional grouping (groupBy: { key(row), title(key, rows), sortText(key, rows), summary(rows), summaryCol, label, defaultOn })
+        if (this.o.groupBy) {
+            let saved = null; try { saved = localStorage.getItem('dt_group_' + this.o.exportName); } catch (e) { }
+            this.state.grouped = saved === null ? this.o.groupBy.defaultOn !== false : saved === '1';
+        }
         this.renderShell();
     }
 
@@ -34,6 +39,7 @@ export class DataTable {
                         <button class="btn btn-link dt-clear" hidden>Clear filters</button>
                     </div>
                     <div class="dt-right">
+                        ${this.o.groupBy ? `<button class="btn btn-ghost btn-sm dt-groupbtn" data-group-toggle></button><button class="btn btn-link btn-sm" data-group-all hidden></button>` : ''}
                         ${this.o.toolbarHtml || ''}
                         ${this.o.noExport ? '' : `<div class="menu">
                             <button class="btn btn-ghost btn-sm" data-menu>⬇ Export</button>
@@ -92,7 +98,22 @@ export class DataTable {
                 this.renderBody();
             }
         });
+        const gt = q('[data-group-toggle]');
+        if (gt) gt.addEventListener('click', () => { this.state.grouped = !this.state.grouped; this.state.page = 0; try { localStorage.setItem('dt_group_' + this.o.exportName, this.state.grouped ? '1' : '0'); } catch (e) { } this.renderBody(); });
+        const ga = q('[data-group-all]');
+        if (ga) ga.addEventListener('click', () => {
+            const keys = this._groupKeys || [];
+            if (keys.every(k => this.state.collapsed.has(k))) this.state.collapsed.clear(); else keys.forEach(k => this.state.collapsed.add(k));
+            this.renderBody();
+        });
         q('tbody').addEventListener('click', e => {
+            const gr = e.target.closest('tr[data-group]');
+            if (gr) {
+                const k = gr.dataset.group, rows = (this._groups && this._groups.get(k)) || [];
+                if (e.target.matches('[data-select-group]')) { rows.forEach(r => e.target.checked ? this.state.selected.add(r.id) : this.state.selected.delete(r.id)); this.renderBody(); return; }
+                if (this.state.collapsed.has(k)) this.state.collapsed.delete(k); else this.state.collapsed.add(k);
+                this.renderBody(); return;
+            }
             const tr = e.target.closest('tr[data-id]');
             if (!tr) return;
             const row = this.rowById.get(tr.dataset.id);
@@ -169,8 +190,11 @@ export class DataTable {
         return rows;
     }
 
+    get isGrouped() { return !!(this.o.groupBy && this.state.grouped); }
+
     pageRows() {
         const rows = this._filtered || this.filtered();
+        if (this.isGrouped) return rows.filter(r => !this.state.collapsed.has(String(this.o.groupBy.key(r))));
         const { page, pageSize } = this.state;
         return pageSize ? rows.slice(page * pageSize, page * pageSize + pageSize) : rows;
     }
@@ -192,19 +216,49 @@ export class DataTable {
             ${this.o.rowActions ? '<th class="col-actions">Actions</th>' : ''}
         </tr>`;
         const colspan = cols.length + (sel ? 1 : 0) + (this.o.rowActions ? 1 : 0);
-        this.el.querySelector('tbody').innerHTML = view.length ? view.map(r => `
-            <tr data-id="${esc(r.id)}" class="${this.o.onRowClick ? 'clickable' : ''} ${this.o.rowClass ? this.o.rowClass(r) : ''}">
+        const rowHtml = (r) => `
+            <tr data-id="${esc(r.id)}" class="${this.o.onRowClick ? 'clickable' : ''} ${this.o.rowClass ? this.o.rowClass(r) : ''}${this.isGrouped ? ' dt-in-grp' : ''}">
                 ${sel ? `<td class="col-check"><input type="checkbox" data-select ${this.state.selected.has(r.id) ? 'checked' : ''}></td>` : ''}
                 ${cols.map(c => `<td class="${c.type === 'number' || c.type === 'money' ? 'num' : ''} ${c.tdClass || ''}">${c.render ? c.render(r) : esc(this.val(c, r) ?? '')}</td>`).join('')}
                 ${this.o.rowActions ? `<td class="col-actions">${this.o.rowActions(r)}</td>` : ''}
-            </tr>`).join('') : `<tr><td colspan="${colspan}" class="empty-row">${esc(this.rows.length ? 'No records match your search or filters.' : this.o.emptyText)}</td></tr>`;
+            </tr>`;
+        const sumOf = (c, rs) => { const s = rs.reduce((a, r) => a + (Number(this.val(c, r)) || 0), 0); return c.sumRender ? c.sumRender(s) : esc(s.toLocaleString('en-US', { maximumFractionDigits: 3 })); };
+        let html;
+        if (!rows.length) html = `<tr><td colspan="${colspan}" class="empty-row">${esc(this.rows.length ? 'No records match your search or filters.' : this.o.emptyText)}</td></tr>`;
+        else if (this.isGrouped) {
+            // one header per group (with its totals), then its records in the current sort order
+            const gb = this.o.groupBy, groups = new Map();
+            rows.forEach(r => { const k = String(gb.key(r)); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); });
+            const st = (k) => String(gb.sortText ? gb.sortText(k, groups.get(k)) : k);
+            const keys = [...groups.keys()].sort((a, b) => st(a).localeCompare(st(b)));
+            this._groups = groups; this._groupKeys = keys;
+            html = keys.map(k => {
+                const rs = groups.get(k), closed = this.state.collapsed.has(k), allIn = rs.every(r => this.state.selected.has(r.id));
+                const head = `<tr class="dt-grp${closed ? ' dt-grp-closed' : ''}" data-group="${esc(k)}" title="${closed ? 'Show' : 'Hide'} the records">
+                    ${sel ? `<td class="col-check"><input type="checkbox" data-select-group ${allIn ? 'checked' : ''} title="Select all of this group"></td>` : ''}
+                    ${cols.map((c, i) => i === 0 ? `<td class="dt-grp-title"><span class="dt-caret">${closed ? '▸' : '▾'}</span>${gb.title(k, rs)} <span class="dt-grp-n">${rs.length}</span></td>`
+                        : c.sum ? `<td class="num"><b>${sumOf(c, rs)}</b></td>`
+                        : c.key === gb.summaryCol && gb.summary ? `<td class="dt-grp-sum">${gb.summary(rs)}</td>` : '<td></td>').join('')}
+                    ${this.o.rowActions ? '<td></td>' : ''}</tr>`;
+                return head + (closed ? '' : rs.map(rowHtml).join(''));
+            }).join('');
+        } else html = view.map(rowHtml).join('');
+        this.el.querySelector('tbody').innerHTML = html;
+        const gbtn = this.el.querySelector('[data-group-toggle]');
+        if (gbtn) {
+            gbtn.textContent = this.isGrouped ? `☰ Show as one list` : `▤ ${this.o.groupBy.label || 'Group'}`;
+            gbtn.classList.toggle('on', this.isGrouped);
+            const ga = this.el.querySelector('[data-group-all]');
+            ga.hidden = !this.isGrouped || !rows.length;
+            ga.textContent = (this._groupKeys || []).length && (this._groupKeys || []).every(k => this.state.collapsed.has(k)) ? 'Expand all' : 'Collapse all';
+        }
+        this.el.querySelector('.dt-pager').style.visibility = this.isGrouped ? 'hidden' : '';
         const tf = this.el.querySelector('tfoot');
         if (tf) tf.innerHTML = `<tr>${sel ? '<td></td>' : ''}${cols.map((c, i) => {
-            if (!c.sum) return `<td>${i === 0 ? '<b>Total (filtered)</b>' : ''}</td>`;
-            const s = rows.reduce((a, r) => a + (Number(this.val(c, r)) || 0), 0);
-            return `<td class="num"><b>${c.sumRender ? c.sumRender(s) : esc(s.toLocaleString('en-US', { maximumFractionDigits: 3 }))}</b></td>`;
+            if (!c.sum) return `<td>${i === 0 ? `<b>${this.isGrouped ? 'Grand total' : 'Total (filtered)'}</b>` : ''}</td>`;
+            return `<td class="num"><b>${sumOf(c, rows)}</b></td>`;
         }).join('')}${this.o.rowActions ? '<td></td>' : ''}</tr>`;
-        this.el.querySelector('.dt-count').textContent = rows.length === this.rows.length ? `${rows.length.toLocaleString()} records` : `${rows.length.toLocaleString()} of ${this.rows.length.toLocaleString()} records`;
+        this.el.querySelector('.dt-count').textContent = (rows.length === this.rows.length ? `${rows.length.toLocaleString()} records` : `${rows.length.toLocaleString()} of ${this.rows.length.toLocaleString()} records`) + (this.isGrouped ? ` in ${(this._groupKeys || []).length} groups` : '');
         this.el.querySelector('.dt-page').textContent = pageSize ? `Page ${this.state.page + 1} of ${pages}` : '';
         this.el.querySelector('[data-page="-1"]').disabled = this.state.page <= 0;
         this.el.querySelector('[data-page="1"]').disabled = this.state.page >= pages - 1;

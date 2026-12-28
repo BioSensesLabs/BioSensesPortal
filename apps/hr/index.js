@@ -332,6 +332,14 @@ export function mount(el) {
             exportName: SUPER ? 'Leaves_all' : 'My_leaves', sheetName: 'Leaves', initialSort: { key: 'from', dir: 'desc' }, searchPlaceholder: 'Search reason, type, name…',
             selectable: SUPER, bulkActions: SUPER ? [{ key: 'approve', label: 'Approve selected', tone: 'success' }, { key: 'reject', label: 'Reject selected', tone: 'danger' }] : [],
             onBulk: (k, rows) => decide('leaves', rows, k === 'approve' ? 'approved' : 'rejected'), rowClass: isNew('leaves'),
+            // Super Admin: one group per employee with totals (switch back with "Show as one list")
+            groupBy: SUPER ? { label: 'Group by employee', key: x => x.uk, sortText: k => nameOf(k), summaryCol: 'reason',
+                title: k => `<b>${esc(nameOf(k))}</b>`,
+                summary: rs => {
+                    const d = (st) => r2(rs.filter(x => x.status === st).reduce((s, x) => s + (Number(x.days) || 0), 0));
+                    const b = balance(LEAVES.filter(l => l.uk === rs[0].uk), empOf(rs[0].uk), CFG, year);
+                    return `<span class="small">✔ <b>${fmtH(d('approved'))}</b> d approved${d('pending') ? ` · ⏳ <b>${fmtH(d('pending'))}</b> d pending` : ''}${d('rejected') ? ` · ✖ ${fmtH(d('rejected'))} d rejected` : ''} · Annual left ${year}: <b style="color:${b.remaining < 0 ? '#c2272d' : 'inherit'}">${fmtH(b.remaining)}</b> / ${fmtH(b.ent)}</span>`;
+                } } : null,
             columns: [
                 { key: 'employee', label: 'Employee', hidden: !SUPER, filter: SUPER, filterLabel: 'All employees', value: x => nameOf(x.uk), render: x => `<b>${esc(nameOf(x.uk))}</b>` },
                 { key: 'type', label: 'Type', filter: true, filterLabel: 'All types', render: x => `${esc(x.type)}${isPartial(x) ? ' <span class="muted small">partial</span>' : x.startHalf || x.endHalf ? ' <span class="muted small">½</span>' : ''}` },
@@ -550,6 +558,13 @@ export function mount(el) {
             exportName: SUPER ? 'Overtime_all' : 'My_overtime', sheetName: 'Overtime', initialSort: { key: 'date', dir: 'desc' }, searchPlaceholder: 'Search task, name…',
             selectable: SUPER, bulkActions: SUPER ? [{ key: 'approve', label: 'Approve selected', tone: 'success' }, { key: 'reject', label: 'Reject selected', tone: 'danger' }, { key: 'paid', label: '💳 Payment status…', tone: 'primary' }, { key: 'recalc', label: '↻ Recalculate amounts', tone: 'ghost' }] : [],
             onBulk: (k, rows) => k === 'paid' ? payDialog(rows) : k === 'recalc' ? recalcAmounts(rows) : decide('overtime', rows, k === 'approve' ? 'approved' : 'rejected'), rowClass: isNew('overtime'),
+            groupBy: SUPER ? { label: 'Group by employee', key: x => x.uk, sortText: k => nameOf(k), summaryCol: 'task',
+                title: k => `<b>${esc(nameOf(k))}</b>`,
+                summary: rs => {
+                    const h = (st) => r2(rs.filter(x => x.status === st).reduce((s, x) => s + (Number(x.hours) || 0), 0));
+                    const m = (p) => rs.filter(x => x.status === 'approved' && payOf(x) === p).reduce((s, x) => s + (Number(x.amount) || 0), 0);
+                    return `<span class="small">✔ <b>${fmtH(h('approved'))}</b> h approved${h('pending') ? ` · ⏳ <b>${fmtH(h('pending'))}</b> h pending` : ''}${showMoney ? ` · 💳 to pay <b>${esc(fmtMoney(m('pending'), false))}</b> · paid ${esc(fmtMoney(m('paid'), false))}` : ''}</span>`;
+                } } : null,
             columns: [
                 { key: 'employee', label: 'Employee', hidden: !SUPER, filter: SUPER, filterLabel: 'All employees', value: x => nameOf(x.uk), render: x => `<b>${esc(nameOf(x.uk))}</b>` },
                 { key: 'date', label: 'Date', filter: 'range', render: x => `${esc(x.date)}<div class="muted small">${esc(DAY_NAMES[new Date(utc(x.date)).getUTCDay()] || '')}</div>` },

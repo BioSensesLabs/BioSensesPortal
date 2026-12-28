@@ -20,7 +20,7 @@ export const APPS = [
     { route: 'communication', module: 'communication', title: 'Communication', icon: icon('communication'), image: 'assets/card-communication.svg',
       description: 'WhatsApp templates in English and Arabic, audiences from Loyalty, a send queue that survives refreshes, and a full message log.', load: () => import('../apps/communication/index.js') },
     { route: 'hr', module: 'hr', title: 'Leaves & Overtime', icon: icon('hr'), image: 'assets/card-hr.svg',
-      description: 'Leave and overtime requests with automatic days, balances, hours and rates, approved by the Super Admin.', load: () => import('../apps/hr/index.js?v=2026.12.26-1') },
+      description: 'Leave and overtime requests with automatic days, balances, hours and rates, approved by the Super Admin.', load: () => import('../apps/hr/index.js?v=2026.12.28-2') },
     { route: 'review', module: 'review', title: 'Performance Review', icon: icon('review'), image: 'assets/card-review.svg',
       description: '360 reviews on the BioSenses core values: self and peer ratings with justifications, results for the Super Admin.', load: () => import('../apps/review/index.js') },
     { route: 'budget', module: 'budget', title: 'Budget', icon: icon('budget'), image: 'assets/card-budget.svg',
