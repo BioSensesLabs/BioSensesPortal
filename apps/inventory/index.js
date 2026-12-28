@@ -14,6 +14,16 @@ const MOD = 'Lab Inventory';
 const UOMS = ['Cartilage', 'Bottle %', 'WELL', 'STRIP', 'Slide', 'Bottle 8 ML', 'Bottle 15 ML', 'Bottle 25 ML', 'Bottle 30 ML', 'Bottle 40 ML', 'Bottle 60 ML', 'Bottle 80 ML', 'Bottle 100 ML', 'Box', 'Tube', 'Kit', 'Piece', 'Pack'];
 const ORDER_STATUSES = ['Pending Submission', 'Submitted', 'Delayed', 'Completed', 'Cancelled'];
 const METHODS = ['Bank Transfer', 'CliQ', 'Cheque', 'Cash', 'Credit Card', 'Other'];
+// Month and Year filters next to a date filter (e.g. Month: Jan + Year: 2026)
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function monthYearCols(dateKey, rowsFn) {
+    const d = (x) => String(x[dateKey] || '');
+    return [
+        { key: dateKey + '_month', label: 'Month', hidden: true, filter: true, filterLabel: 'All months', value: x => /^\d{4}-\d{2}/.test(d(x)) ? MONTH_NAMES[Number(d(x).slice(5, 7)) - 1] : '', filterOptions: () => MONTH_NAMES },
+        { key: dateKey + '_year', label: 'Year', hidden: true, filter: true, filterLabel: 'All years', value: x => /^\d{4}/.test(d(x)) ? d(x).slice(0, 4) : '',
+          filterOptions: () => [...new Set(rowsFn().map(x => d(x).slice(0, 4)).filter(y => /^\d{4}$/.test(y)))].sort().reverse() }
+    ];
+}
 const TABS = [['comparison', 'Disposables comparison'], ['suppliers', 'Suppliers'], ['kits', 'Kits'], ['dispStock', 'Disposables'], ['orders', 'Orders'], ['invoices', 'Invoices']];
 // Stock lists: tab key → database section, the field that links orders to them, and the words used on screen
 const STOCKS = {
@@ -332,6 +342,7 @@ export function mount(el) {
                 { key: 'orderNumber', label: 'Order no.', render: o => `<b style="white-space:nowrap">${esc(o.orderNumber || '—')}</b>` },
                 { key: 'items', label: 'Items', tdClass: 'wide', value: o => orderItemsText(o), render: o => { const t = orderItemsText(o); return `<span title="${esc(t)}">${esc(t.length > 90 ? t.slice(0, 90) + '…' : t)}</span>`; } },
                 { key: 'orderDate', label: 'Order date', filter: 'range' },
+                ...monthYearCols('orderDate', () => D.orders),
                 { key: 'supplier', label: 'Supplier', filter: true, value: o => supName(o.supplierId, o.supplierText) },
                 { key: 'orderBy', label: 'Order by', filter: true },
                 { key: 'expectedArrival', label: 'Expected arrival', render: o => `${esc(o.expectedArrival || '')}${o.expectedArrival && o.expectedArrival < todayStr() && !['Completed', 'Cancelled'].includes(o.status) ? ' ' + badge('Late', 'red') : ''}` },
@@ -420,6 +431,7 @@ export function mount(el) {
             columns: [
                 { key: 'invoiceNumber', label: 'Invoice no.', render: i => `<b>${esc(i.invoiceNumber)}</b>` },
                 { key: 'invoiceDate', label: 'Invoice date', filter: 'range', render: i => `${esc(i.invoiceDate)}${i.dueDate ? `<div class="muted small">Due ${esc(i.dueDate)}</div>` : ''}` },
+                ...monthYearCols('invoiceDate', () => D.invoices),
                 { key: 'dueDate', label: 'Due date', hidden: true },
                 { key: 'order', label: 'Order', value: i => { const o = D.orders.find(x => x.id === i.orderId); return o ? o.orderNumber : (i.orderNumber || ''); } },
                 { key: 'supplier', label: 'Supplier', filter: true, value: i => supName(i.supplierId, i.supplierText) },
