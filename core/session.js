@@ -19,7 +19,7 @@ export const MIN_PASSWORD = 8;
 export const MODULES = [
     { key: 'referral', name: 'Referral Manager', route: 'referral', tabs: [['out', 'Referral Out'], ['in', 'Referral In']] },
     { key: 'loyalty', name: 'Loyalty (Athar)', route: 'loyalty', tabs: [['b2c', 'B2C'], ['b2b', 'B2B']] },
-    { key: 'labInventory', name: 'Lab Inventory', route: 'inventory', tabs: [['comparison', 'Disposables Comparison'], ['suppliers', 'Suppliers'], ['kits', 'Kits'], ['orders', 'Orders'], ['invoices', 'Invoices']] },
+    { key: 'labInventory', name: 'Lab Inventory', route: 'inventory', tabs: [['comparison', 'Disposables Comparison'], ['suppliers', 'Suppliers'], ['kits', 'Kits'], ['dispStock', 'Disposables'], ['orders', 'Orders'], ['invoices', 'Invoices']] },
     { key: 'communication', name: 'Communication', route: 'communication', tabs: [['templates', 'Templates'], ['send', 'Send'], ['log', 'Message Log']] },
     { key: 'hr', name: 'Leaves & Overtime', route: 'hr', tabs: [['leaves', 'Leaves'], ['overtime', 'Overtime']] },
     { key: 'review', name: 'Performance Review', route: 'review', tabs: [] },

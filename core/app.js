@@ -16,7 +16,7 @@ export const APPS = [
     { route: 'loyalty', module: 'loyalty', title: 'Loyalty (Athar)', icon: icon('loyalty'), image: 'assets/card-loyalty.svg',
       description: 'B2C and B2B loyalty profiles, points earned and redeemed with automatic expiry, birthdays and anniversaries.', load: () => import('../apps/loyalty/index.js') },
     { route: 'inventory', module: 'labInventory', title: 'Lab Inventory', icon: icon('inventory'), image: 'assets/card-inventory.svg',
-      description: 'Suppliers, disposables price comparison, kits stock with low-stock alerts, orders, invoices and payments.', load: () => import('../apps/inventory/index.js') },
+      description: 'Suppliers, disposables price comparison, kits and disposables stock with low-stock alerts, orders, invoices and payments.', load: () => import('../apps/inventory/index.js?v=2026.12.28-3') },
     { route: 'communication', module: 'communication', title: 'Communication', icon: icon('communication'), image: 'assets/card-communication.svg',
       description: 'WhatsApp templates in English and Arabic, audiences from Loyalty, a send queue that survives refreshes, and a full message log.', load: () => import('../apps/communication/index.js') },
     { route: 'hr', module: 'hr', title: 'Leaves & Overtime', icon: icon('hr'), image: 'assets/card-hr.svg',
