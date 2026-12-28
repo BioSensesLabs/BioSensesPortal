@@ -13,10 +13,10 @@ const MOD = 'Administration';
 
 export function mount(el) {
     const tabs = [['users', 'User accounts'], ['roles', 'Roles & permissions'], ['audit', 'Audit trail']];
-    if (isSuperAdmin()) tabs.push(['backup', 'Backup & restore'], ['migration', 'Data migration']);
+    if (isSuperAdmin()) tabs.push(['dropdowns', 'Dropdown lists'], ['backup', 'Backup & restore'], ['migration', 'Data migration']);
     let active = 'users';
     let cleanup = null;
-    el.innerHTML = `${pageHeader({ title: 'Administration', subtitle: 'Users, roles, audit trail, backups and data migration', icon: '🛡️' })}<div id="adm-tabs"></div><div id="adm-body"></div>`;
+    el.innerHTML = `${pageHeader({ title: 'Administration', subtitle: 'Users, roles, audit trail, dropdown lists, backups and data migration', icon: '🛡️' })}<div id="adm-tabs"></div><div id="adm-body"></div>`;
     const show = async (t) => {
         active = t;
         el.querySelector('#adm-tabs').innerHTML = tabBar(tabs, active);
@@ -25,6 +25,7 @@ export function mount(el) {
         if (t === 'users') cleanup = usersTab(body);
         if (t === 'roles') cleanup = rolesTab(body);
         if (t === 'audit') cleanup = auditTab(body);
+        if (t === 'dropdowns') { const m = await import('./dropdowns.js?v=2026.12.28-5'); cleanup = m.mount(body); }
         if (t === 'backup') { const m = await import('./backup.js'); cleanup = m.mount(body); }
         if (t === 'migration') { const m = await import('./migration.js'); cleanup = m.mount(body); }
     };

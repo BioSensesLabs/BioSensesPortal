@@ -2,6 +2,7 @@
 // Data: apps/inventory/{ suppliers, disposables, kits, disposableStock, orders, invoices, files, counters/orderNumber/<year> }
 // Kits and Disposables (stock) work the same way: one shared builder below (STOCKS), only the names differ.
 // An order can have several invoices (e.g. "1st of 4 payments"); each invoice can have several payments.
+import { ddOptions, ddItems } from '../../core/dropdowns.js';
 import { r, update, onValue, push, get, set, runTransaction, appPath, bulkUpdate, storage, storageRef, uploadBytes, getDownloadURL, deleteObject } from '../../core/firebase.js';
 import { can, tabAllowed, actor } from '../../core/session.js';
 import { DataTable, actBtn } from '../../core/table.js';
@@ -11,6 +12,7 @@ import { openImport } from '../../core/importer.js';
 import { audit, stamp } from '../../core/store.js';
 
 const MOD = 'Lab Inventory';
+// Starting values only: the lists now live in Administration → Dropdown lists (core/dropdowns.js)
 const UOMS = ['Cartilage', 'Bottle %', 'WELL', 'STRIP', 'Slide', 'Bottle 8 ML', 'Bottle 15 ML', 'Bottle 25 ML', 'Bottle 30 ML', 'Bottle 40 ML', 'Bottle 60 ML', 'Bottle 80 ML', 'Bottle 100 ML', 'Box', 'Tube', 'Kit', 'Piece', 'Pack'];
 const ORDER_STATUSES = ['Pending Submission', 'Submitted', 'Delayed', 'Completed', 'Cancelled'];
 const METHODS = ['Bank Transfer', 'CliQ', 'Cheque', 'Cash', 'Credit Card', 'Other'];
@@ -279,7 +281,7 @@ export function mount(el) {
                 { key: 'name', label: `${S.One} name`, required: true, span: 3 },
                 { key: 'currentQty', label: 'Current quantity', type: 'number', required: true, min: 0 },
                 { key: 'minQty', label: 'Minimum quantity', type: 'number', required: true, min: 0 },
-                { key: 'uom', label: 'UOM', type: 'select', options: () => [...new Set([...UOMS, ...D[S.node].map(x => x.uom).filter(Boolean)])] },
+                { key: 'uom', label: 'UOM', type: 'select', options: () => ddOptions('inv_uom', k && k.uom) },
                 { key: 'supplierId', label: 'Supplier', type: 'select', options: supOptions, span: 2 },
                 { key: 'autoRequest', label: 'Auto request', type: 'checkbox' }
             ],
@@ -374,7 +376,7 @@ export function mount(el) {
                 { key: 'disposableIds', label: 'Disposables (price comparison)', type: 'multiselect', span: 3, options: () => [...D.disposables].sort((a, b) => byText(a.name, b.name)).map(d => ({ value: d.id, label: d.name })) },
                 { key: 'supplierId', label: 'Supplier', type: 'select', options: supOptions, required: true },
                 { key: 'orderBy', label: 'Order by', type: 'datalist', options: people, default: actor() },
-                { key: 'status', label: 'Status', type: 'select', options: ORDER_STATUSES, required: true, default: 'Pending Submission' },
+                { key: 'status', label: 'Status', type: 'select', options: () => ddOptions('inv_orderStatus', o && o.status), required: true, default: 'Pending Submission' },
                 { key: 'comments', label: 'Comments', type: 'textarea', rows: 2, span: 3 }
             ],
             values: o || { orderDate: todayStr(), status: 'Pending Submission', orderBy: actor(), ...preset },
@@ -458,7 +460,7 @@ export function mount(el) {
         const v = inv ? { ...inv } : { orderId: opt.orderId || '', invoiceDate: todayStr(), receiptStatus: 'Pending' };
         if (!inv && opt.orderId) { const o = D.orders.find(x => x.id === opt.orderId); if (o) { v.supplierId = o.supplierId; v.description = orderItemsText(o); } }
         const pays = inv ? payments(inv).map(p => ({ ...p })) : [];
-        if (opt.addPayment) { const t = totals(inv); pays.push({ date: todayStr(), amount: t.balance > 0 ? t.balance : '', method: 'Bank Transfer', reference: '' }); }
+        if (opt.addPayment) { const t = totals(inv); pays.push({ date: todayStr(), amount: t.balance > 0 ? t.balance : '', method: ddItems('inv_payMethod').includes('Bank Transfer') ? 'Bank Transfer' : (ddItems('inv_payMethod')[0] || ''), reference: '' }); }
         const fileBlock = (kind, label) => `<div class="field span-1"><label>${label}</label><input type="file" data-file="${kind}" accept=".pdf,image/*,.doc,.docx,.xls,.xlsx">
             ${inv && inv[kind] ? `<div class="help">Current: <a href="#" data-open="${kind}">${esc(inv[kind].name)}</a> · <label class="check small"><input type="checkbox" data-remove="${kind}"> Remove</label></div>` : '<div class="help">PDF, image, Word or Excel, up to 15 MB.</div>'}</div>`;
         const m = formModal({
@@ -470,7 +472,7 @@ export function mount(el) {
                 { key: 'invoiceDate', label: 'Invoice date', type: 'date', required: true },
                 { key: 'amount', label: `Amount (${CURRENCY})`, type: 'money', required: true, min: 0 },
                 { key: 'dueDate', label: 'Due date', type: 'date', help: 'Used for overdue alerts.' },
-                { key: 'receiptStatus', label: 'Receipt status', type: 'select', options: ['Pending', 'Received'] },
+                { key: 'receiptStatus', label: 'Receipt status', type: 'select', options: () => ddOptions('inv_receipt', inv && inv.receiptStatus) },
                 { key: 'description', label: 'Description', type: 'textarea', rows: 2, span: 3 }
             ],
             values: v,
@@ -484,7 +486,7 @@ export function mount(el) {
                     const d = document.createElement('div');
                     d.className = 'form-grid pay-row'; d.style.cssText = 'grid-template-columns:150px 150px 150px 1fr 36px;margin-bottom:6px;align-items:end';
                     d.innerHTML = `<input type="date" class="p-date" value="${esc(p.date || todayStr())}"><input type="number" step="0.001" min="0" class="p-amt" placeholder="Amount" value="${esc(p.amount ?? '')}">
-                        <select class="p-method">${METHODS.map(x => `<option ${x === p.method ? 'selected' : ''}>${x}</option>`).join('')}</select><input class="p-ref" placeholder="Reference / cheque no." value="${esc(p.reference || '')}">
+                        <select class="p-method">${ddOptions('inv_payMethod', p.method).map(x => `<option ${x === p.method ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select><input class="p-ref" placeholder="Reference / cheque no." value="${esc(p.reference || '')}">
                         <button type="button" class="icon-btn danger" title="Remove">✕</button>`;
                     d.querySelector('button').addEventListener('click', () => { d.remove(); sum(); });
                     d.addEventListener('input', sum);

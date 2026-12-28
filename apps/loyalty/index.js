@@ -1,6 +1,7 @@
 // Loyalty (Athar): B2C patients and B2B partners, points earned/redeemed, birthdays & anniversaries, expiring points.
 // Data: apps/loyalty/<b2c|b2b>/{ profiles/<id>, earned/<id>, redeemed/<id> }
 // Transactions are linked by profileId (the profile number is copied for display and kept in sync).
+import { ddOptions } from '../../core/dropdowns.js';
 import { r, update, onValue, push, appPath, bulkUpdate } from '../../core/firebase.js';
 import { can, tabAllowed, actor } from '../../core/session.js';
 import { DataTable, actBtn } from '../../core/table.js';
@@ -41,7 +42,8 @@ export function mount(el) {
     const canAdd = can('loyalty', 'add'), canEdit = can('loyalty', 'edit'), canDel = can('loyalty', 'delete');
     const $ = (s) => el.querySelector(s);
     const base = () => appPath('loyalty', env);
-    const C = () => CFG[env];
+    // point reasons come from Administration → Dropdown lists
+    const C = () => ({ ...CFG[env], reasons: ddOptions(env === 'b2c' ? 'loy_b2c_reasons' : 'loy_b2b_reasons') });
 
     el.innerHTML = `${pageHeader({ title: 'Loyalty (Athar)', subtitle: 'Profiles, points, birthdays and anniversaries', icon: '⭐' })}
         <div id="ly-env"></div><div id="ly-stats"></div><div id="ly-views"></div><div class="card"><div id="ly-body"></div></div>`;
@@ -259,7 +261,7 @@ export function mount(el) {
     }
 
     // ---------- Profiles ----------
-    function profileFields() {
+    function profileFields(p) {
         const b2c = env === 'b2c';
         return [
             { key: 'profileNumber', label: 'Profile number', required: true },
@@ -269,9 +271,9 @@ export function mount(el) {
             { key: 'email', label: 'Email', type: 'email' },
             ...(b2c ? [
                 { key: 'dob', label: 'Date of birth', type: 'date', required: true },
-                { key: 'gender', label: 'Gender', type: 'select', options: ['Male', 'Female'] },
-                { key: 'nationality', label: 'Nationality', type: 'select', options: COUNTRIES, default: 'Jordan' },
-                { key: 'classification', label: 'Classification', type: 'select', options: ['Adult', 'Child', 'Animal'], default: 'Adult' }
+                { key: 'gender', label: 'Gender', type: 'select', options: () => ddOptions('loy_gender', p && p.gender) },
+                { key: 'nationality', label: 'Nationality', type: 'select', options: () => ddOptions('loy_nationality', p && p.nationality), default: 'Jordan' },
+                { key: 'classification', label: 'Classification', type: 'select', options: () => ddOptions('loy_class', p && p.classification), default: 'Adult' }
             ] : []),
             { key: 'subscriptionType', label: 'Subscription', type: 'select', options: ['Basic', 'Premium'], default: 'Basic', required: true },
             { key: 'premiumExpiryDate', label: 'Premium expiry date', type: 'date', help: 'Required for Premium.' },
@@ -294,7 +296,7 @@ export function mount(el) {
     function editProfile(p) {
         const isNew = !p;
         formModal({
-            title: isNew ? `Add ${C().who.toLowerCase()}` : `Edit — ${p.profileNumber} ${p.nameEn || ''}`, size: 'lg', fields: profileFields(),
+            title: isNew ? `Add ${C().who.toLowerCase()}` : `Edit — ${p.profileNumber} ${p.nameEn || ''}`, size: 'lg', fields: profileFields(p),
             values: p || { profileNumber: nextProfileNumber() }, saveLabel: isNew ? 'Add' : 'Save changes',
             onSave: async (d) => {
                 const err = validateProfile(d, p && p.id); if (err) return err;
@@ -370,7 +372,7 @@ export function mount(el) {
         const p0 = profile || (t && D.profiles.find(p => p.id === t.profileId));
         const fields = [
             profileField(),
-            { key: 'reason', label: 'Reason', type: 'select', options: C().reasons, required: true },
+            { key: 'reason', label: 'Reason', type: 'select', options: () => ddOptions(env === 'b2c' ? 'loy_b2c_reasons' : 'loy_b2b_reasons', t && t.reason), required: true },
             { key: 'date', label: 'Date', type: 'date', required: true, default: todayStr() },
             { key: 'points', label: 'Points earned', type: 'number', required: true, min: 1, step: '1' },
             { key: 'expiryDate', label: 'Expiry date', type: 'date', required: true, help: env === 'b2c' ? '12 months, or 18 for Premium. You can change it.' : '12 months by default. You can change it.' },

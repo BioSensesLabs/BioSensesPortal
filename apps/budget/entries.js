@@ -6,9 +6,9 @@ import { DataTable, actBtn } from '../../core/table.js';
 import { esc, byText, normName, addMonths, parseDate } from '../../core/util.js';
 import { toast, confirmBox, modal, formHtml, readForm, validateRequired, statCards, badge, formModal } from '../../core/ui.js';
 import { openImport } from '../../core/importer.js';
-import { entryTotals, payList, r3, ymOf, recurringDue, sum } from './calc.js?v=2026.12.28-1';
-import { statusBadge, statusText, amt, budgetLeft, monthLabel, invStatusText, catBar, wireCat } from './index.js?v=2026.12.28-1';
-import { invCfg } from './invsync.js?v=2026.12.28-1';
+import { entryTotals, payList, r3, ymOf, recurringDue, sum } from './calc.js?v=2026.12.28-5';
+import { statusBadge, statusText, amt, budgetLeft, monthLabel, invStatusText, catBar, wireCat } from './index.js?v=2026.12.28-5';
+import { invCfg } from './invsync.js?v=2026.12.28-5';
 
 export function render(ctx, body, tab) {
     const isExp = tab === 'expenses';

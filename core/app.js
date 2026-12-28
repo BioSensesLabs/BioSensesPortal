@@ -6,6 +6,7 @@ import {
 } from './session.js';
 import { esc } from './util.js';
 import { icon } from './icons.js';
+import { startDropdowns } from './dropdowns.js';
 import { toast, formModal } from './ui.js';
 import { hrUpdates } from '../apps/hr/notify.js?v=2026.12.26-1';
 
@@ -14,9 +15,9 @@ export const APPS = [
     { route: 'referral', module: 'referral', title: 'Referral Manager', icon: icon('referral'), image: 'assets/card-referral.svg',
       description: 'Referral In and Referral Out test price lists per lab, with a price calculator and Excel/Word/PDF exports.', load: () => import('../apps/referral/index.js') },
     { route: 'loyalty', module: 'loyalty', title: 'Loyalty (Athar)', icon: icon('loyalty'), image: 'assets/card-loyalty.svg',
-      description: 'B2C and B2B loyalty profiles, points earned and redeemed with automatic expiry, birthdays and anniversaries.', load: () => import('../apps/loyalty/index.js') },
+      description: 'B2C and B2B loyalty profiles, points earned and redeemed with automatic expiry, birthdays and anniversaries.', load: () => import('../apps/loyalty/index.js?v=2026.12.28-5') },
     { route: 'inventory', module: 'labInventory', title: 'Lab Inventory', icon: icon('inventory'), image: 'assets/card-inventory.svg',
-      description: 'Suppliers, disposables price comparison, kits and disposables stock with low-stock alerts, orders, invoices and payments.', load: () => import('../apps/inventory/index.js?v=2026.12.28-4') },
+      description: 'Suppliers, disposables price comparison, kits and disposables stock with low-stock alerts, orders, invoices and payments.', load: () => import('../apps/inventory/index.js?v=2026.12.28-5') },
     { route: 'communication', module: 'communication', title: 'Communication', icon: icon('communication'), image: 'assets/card-communication.svg',
       description: 'WhatsApp templates in English and Arabic, audiences from Loyalty, a send queue that survives refreshes, and a full message log.', load: () => import('../apps/communication/index.js') },
     { route: 'hr', module: 'hr', title: 'Leaves & Overtime', icon: icon('hr'), image: 'assets/card-hr.svg',
@@ -24,7 +25,7 @@ export const APPS = [
     { route: 'review', module: 'review', title: 'Performance Review', icon: icon('review'), image: 'assets/card-review.svg',
       description: '360 reviews on the BioSenses core values: self and peer ratings with justifications, results for the Super Admin.', load: () => import('../apps/review/index.js') },
     { route: 'budget', module: 'budget', title: 'Budget', icon: icon('budget'), image: 'assets/card-budget.svg',
-      description: 'الميزانية · budget plan, sales and expenses, what was paid from each bank account or wallet, fixed assets with depreciation, and reports.', load: () => import('../apps/budget/index.js?v=2026.12.28-1') },
+      description: 'الميزانية · budget plan, sales and expenses, what was paid from each bank account or wallet, fixed assets with depreciation, and reports.', load: () => import('../apps/budget/index.js?v=2026.12.28-5') },
     { route: 'resources', module: 'resources', title: 'Resource Center', icon: icon('resources'), image: 'assets/card-resources.svg',
       description: 'Useful links, documents and references for the team, with details, comments and attachments.', load: () => import('../apps/resources/index.js?v=2026.12.27-2') },
     { route: 'rnd', module: 'rnd', title: 'R&D Portal', icon: icon('rnd'), logo: 'assets/logo-symbol.png', image: 'assets/card-rnd.svg', external: 'https://hub.biosenseslabs.com/',
@@ -32,7 +33,7 @@ export const APPS = [
     { route: 'acculab', module: 'acculab', title: 'Acculab', icon: icon('acculab'), image: 'assets/card-acculab.svg', external: 'https://acculab.me/landing-page',
       description: 'The Acculab laboratory system. Opens in a new tab with its own sign-in.', load: () => import('../apps/rnd/index.js') },
     { route: 'admin', module: 'admin', title: 'Administration', icon: icon('admin'), image: 'assets/card-admin.svg',
-      description: 'User accounts, roles and permissions, audit trail and data migration from the old apps.', load: () => import('../apps/admin/index.js') }
+      description: 'User accounts, roles and permissions, audit trail and data migration from the old apps.', load: () => import('../apps/admin/index.js?v=2026.12.28-5') }
 ];
 
 const root = document.getElementById('root');
@@ -169,6 +170,7 @@ function renderShell() {
     root.querySelector('#menu-toggle').addEventListener('click', () => { side.classList.add('open'); bd.classList.add('open'); });
     bd.addEventListener('click', close);
     root.querySelector('#nav').addEventListener('click', e => { if (e.target.closest('a')) close(); });
+    startDropdowns();   // Administration → Dropdown lists
     watchApprovals();
 }
 

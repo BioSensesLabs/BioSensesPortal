@@ -6,20 +6,21 @@
 //                     ledgerAccounts (manual balance-sheet accounts), journals (manual journal entries),
 //                     budgets/<year>/<versionId> (with projectId), budgetActive/<year>/<projectId>,
 //                     counters/<kind>/<year> }
+import { ddOptions } from '../../core/dropdowns.js';
 import { r, update, onValue, push, runTransaction, appPath } from '../../core/firebase.js';
 import { can, tabAllowed, isSuperAdmin } from '../../core/session.js';
 import { esc, todayStr, objToList, fmtMoney, byText, normName } from '../../core/util.js';
 import { toast, confirmBox, formModal, tabBar, pageHeader, badge } from '../../core/ui.js';
 import { audit, stamp } from '../../core/store.js';
-import { DEFAULT_SETTINGS, SOURCE_KINDS, accountTools, ymOf, MONTHS, DEP_ACCOUNT, entryTotals, budgetLines, MANUAL_TYPES } from './calc.js?v=2026.12.28-1';
-import { startInvSync, invCfg, methodKey, knownMethods } from './invsync.js?v=2026.12.28-1';
+import { DEFAULT_SETTINGS, SOURCE_KINDS, accountTools, ymOf, MONTHS, DEP_ACCOUNT, entryTotals, budgetLines, MANUAL_TYPES } from './calc.js?v=2026.12.28-5';
+import { startInvSync, invCfg, methodKey, knownMethods } from './invsync.js?v=2026.12.28-5';
 
 export const MOD = 'Budget';
 export const BUDGET_TABS = [['dashboard', 'Dashboard'], ['plan', 'Budget plan'], ['income', 'Sales & income'], ['expenses', 'Expenses'], ['payments', 'Payments'], ['assets', 'Fixed assets'], ['ledger', 'Ledger · Debit / Credit'], ['reports', 'Reports'], ['settings', 'Settings']];
 const VIEWS = {
-    dashboard: () => import('./dashboard.js?v=2026.12.28-1'), plan: () => import('./plan.js?v=2026.12.28-1'), income: () => import('./entries.js?v=2026.12.28-1'), expenses: () => import('./entries.js?v=2026.12.28-1'),
-    payments: () => import('./payments.js?v=2026.12.28-1'), assets: () => import('./assets.js?v=2026.12.28-1'), reports: () => import('./reports.js?v=2026.12.28-1'),
-    ledger: () => import('./ledger.js?v=2026.12.28-1')
+    dashboard: () => import('./dashboard.js?v=2026.12.28-5'), plan: () => import('./plan.js?v=2026.12.28-5'), income: () => import('./entries.js?v=2026.12.28-5'), expenses: () => import('./entries.js?v=2026.12.28-5'),
+    payments: () => import('./payments.js?v=2026.12.28-5'), assets: () => import('./assets.js?v=2026.12.28-5'), reports: () => import('./reports.js?v=2026.12.28-5'),
+    ledger: () => import('./ledger.js?v=2026.12.28-5')
 };
 
 // ---------- Starter settings (created once, then fully editable) ----------
@@ -426,9 +427,9 @@ async function deleteAccount(ctx, acc) {
 }
 
 const LOOKUPS = {
-    sources: { label: 'payment source', fields: (ctx) => [
+    sources: { label: 'payment source', fields: (ctx, rec) => [
         { key: 'name', label: 'Name', required: true, placeholder: 'e.g. Arab Bank – current, Dr. Ahmad wallet', span: 2 },
-        { key: 'kind', label: 'Type', type: 'select', required: true, options: SOURCE_KINDS, span: 1 },
+        { key: 'kind', label: 'Type', type: 'select', required: true, options: () => ddOptions('bud_sourceKind', rec && rec.kind), span: 1 },
         { key: 'holder', label: 'Holder / owner', placeholder: 'Company or person', span: 1 },
         { key: 'bank', label: 'Bank / provider', span: 1 },
         { key: 'accountNo', label: 'Account no. / IBAN / wallet no.', span: 1 },

@@ -403,3 +403,18 @@ details summary { cursor: pointer; font-weight: 600; margin: 4px 0; }
 .dt-grp-n { display: inline-block; min-width: 20px; padding: 0 7px; margin-left: 6px; border-radius: 999px; background: var(--primary); color: #fff; font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; }
 .table tr.dt-in-grp td:first-child:not(.col-check), .table tr.dt-in-grp td.col-check + td { padding-left: 30px; }
 .dt-grp-sum { font-weight: 500; }
+
+/* Administration · Dropdown lists */
+.dd-group { margin-top: 6px; } .dd-group h3 { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 14px 0 6px; }
+.dd-row { display: flex; gap: 14px; align-items: center; justify-content: space-between; padding: 12px 0; border-top: 1px solid var(--border); }
+.dd-main { min-width: 0; flex: 1; }
+.dd-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 7px 0 5px; }
+.dd-chip { font-size: 12px; padding: 2px 9px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); }
+.dd-chip.dd-locked { border-color: var(--primary); color: var(--primary-d); }
+.dd-items { max-height: 50vh; overflow-y: auto; border: 1px solid var(--border); border-radius: 12px; padding: 6px; margin: 8px 0 12px; }
+.dd-item { display: flex; gap: 6px; align-items: center; padding: 3px 2px; }
+.dd-item .dd-in { flex: 1; padding: 7px 10px; font-size: 13px; } .dd-item .dd-in:disabled { background: var(--surface-2); color: var(--text); }
+.dd-handle { width: 26px; text-align: right; color: var(--muted); font-size: 12px; } .dd-lock { font-size: 13px; }
+.dd-add { display: flex; gap: 8px; align-items: center; } .dd-add .dd-new { flex: 1; padding: 8px 10px; }
+.dd-paste { margin-top: 10px; } .dd-paste textarea { width: 100%; margin: 6px 0; }
+.dd-fixed { margin: 0; padding-left: 20px; color: var(--text-2); line-height: 1.8; }
